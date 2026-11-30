@@ -36,6 +36,7 @@ const vendasExportacao = require('./vendas-exportacao');
 const posVenda = require('./pos-venda').createService(dbx);
 const posVendaHttp = require('./pos-venda-http').createHttp(posVenda);
 const gestaoHttp = require('./gestao').createHttp(dbx, { writeStore });   // Financeiro da Direção: fechamento, custos e carteiras
+const olistCofre = require('./olist-cofre').criarOlistCofre(dbx);           // keepalive da Olist na nuvem (30/11/2026): dono único do refresh_token
 const { criarServicoTokens, ehTokenServico } = require('./servico-tokens');   // tokens de serviço só de leitura (Otto, 24/11/2026)
 const tokensServico = criarServicoTokens(dbx);
 const leituraConsultas = require('./leitura-consultas');                     // /api/leitura/* — rotas enxutas p/ IA/integrações
@@ -475,6 +476,8 @@ const server = http.createServer(async (req, res) => {
       const n = _gzCache.size; _gzCache.clear(); _geracao = Date.now();
       return J(res, { ok: true, limpas: n });
     }
+    // ── cofre da Olist: /api/interno/olist-* (cabeçalho próprio x-olist-cofre; fora do login do painel e dos tokens de serviço) ──
+    if (await olistCofre.rota(req, res, u, J, body)) return;
     // ── LOGIN ──
     if (req.method === "POST" && u.pathname === "/api/login") {
       res.setHeader("Cache-Control", "no-store");
@@ -630,6 +633,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, process.env.BC_QA_NO_WORKER === "1" ? "127.0.0.1" : undefined, () => {
   console.log(`BsanControl 2.0 API · http://localhost:${PORT} · banco: ${dbx.IS_PG ? "Postgres" : "SQLite"} · auth: ${AUTH_REQ ? "exigido" : "dev (aberto)"}`);
   if (process.env.BC_QA_NO_WORKER === "1") return; // Homologação isolada, sem espelhamento externo.
+  olistCofre.iniciar();   // só liga com OLIST_COFRE_PC_HASH no Render (chave: OLIST_COFRE_KEY ou derivada do JWT_SECRET); sem isso fica quieto
   const espelho = require("./espelho-planilhas");
   const pulso = () => espelho.drenar(dbx).catch(e => console.error("[planilhas] " + e.message));
   setTimeout(pulso, 1500);
