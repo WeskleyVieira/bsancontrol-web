@@ -53,6 +53,8 @@
   if(path==='/api/operacao/estoque')return pode(user,'estoque.ver');
   if(path==='/api/operacao/projecao')return pode(user,'estoque.ver')&&pode(user,'vendas.ver');
   if(path==='/api/tratativas'||path==='/api/comandos'||path==='/api/alinhamentos')return pode(user,method==='GET'?'acompanhamento.ver':'acompanhamento.tratar');
+  // /api/servico/registrar-acao (02/12/2026): só o token de registro com escopo (servico-registro.js), e só se o dono pode registrar tratativas
+  if(path==='/api/servico/registrar-acao')return method==='POST'&&!!user?.escopoServico&&pode(user,'acompanhamento.tratar');
   if(path==='/api/pendencias')return method==='GET'&&pode(user,'acompanhamento.ver');
   // /api/leitura/* (24/11/2026): visão do GRUPO enxuta p/ integrações (Otto). Só leitura e só Direção/Coordenação — o gestor tem a carteira dele na tela.
   if(path==='/api/leitura'||path.startsWith('/api/leitura/'))return method==='GET'&&['direcao','coordenacao'].includes(user?.perfil)&&pode(user,'gestao.ver');

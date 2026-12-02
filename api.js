@@ -38,6 +38,7 @@ const posVendaHttp = require('./pos-venda-http').createHttp(posVenda);
 const gestaoHttp = require('./gestao').createHttp(dbx, { writeStore });   // Financeiro da Direção: fechamento, custos e carteiras
 const olistCofre = require('./olist-cofre').criarOlistCofre(dbx);           // keepalive da Olist na nuvem (30/11/2026): dono único do refresh_token
 const { criarServicoTokens, ehTokenServico } = require('./servico-tokens');   // tokens de serviço só de leitura (Otto, 24/11/2026)
+const servicoRegistro = require('./servico-registro');   // escrita restrita do token com escopo (Michele/Bsan Home, 02/12/2026)
 const tokensServico = criarServicoTokens(dbx);
 const leituraConsultas = require('./leitura-consultas');                     // /api/leitura/* — rotas enxutas p/ IA/integrações
 
@@ -95,12 +96,16 @@ async function sessaoDe(req) {
     const ts = await tokensServico.resolver(bruto);
     const pu = new URL(req.url, "http://x");
     if (!ts) return { recusado: 401, erro: "token de serviço inválido, vencido ou revogado" };
-    const ok = tokensServico.permitido(req.method, pu.pathname);
+    // ESCOPO (02/12/2026): token com escopo = escrita restrita — SÓ o POST de /api/servico/registrar-acao (servico-registro.js);
+    // token sem escopo = leitura, exatamente como antes. A decisão é do permitido(); aqui só se repassa o escopo.
+    const ok = tokensServico.permitido(req.method, pu.pathname, ts.escopo);
     tokensServico.registrar(ts.tokenId, req.method, pu.pathname, pu.search, ok);
-    if (!ok) return { recusado: 403, erro: "token de serviço é só de leitura (GET) e não alcança administração, financeiro da direção, pós-venda nem produtos" };
+    if (!ok) return { recusado: 403, erro: ts.escopo
+      ? "este token só registra ação (POST /api/servico/registrar-acao) nas demandas da " + ts.escopo.empresa
+      : "token de serviço é só de leitura (GET) e não alcança administração, financeiro da direção, pós-venda nem produtos" };
     const us = await usuarios.sessao(ts.usuarioId, ts.revogacao, false);
     if (!us) return { recusado: 401, erro: "o usuário deste token foi desativado ou teve o acesso revogado" };
-    return { ...us, trocar: false, servico: ts.tokenId, somenteLeitura: true };
+    return { ...us, trocar: false, servico: ts.tokenId, somenteLeitura: !ts.escopo, escopoServico: ts.escopo || null };
   }
   const tok = verificaToken(bruto);
   if (!tok) return null;
@@ -514,6 +519,15 @@ const server = http.createServer(async (req, res) => {
       res.setHeader("Cache-Control", "no-store");
       const token = assinaToken({ id: us.id, revogacao: us.revogacao });
       return J(res, { ok: true, token, usuario: us });
+    }
+    // ── POST /api/servico/registrar-acao (02/12/2026) — SÓ o token de registro com escopo (ex.: Michele, Bsan Home) ──
+    // Login comum e token de leitura não chegam aqui (acessos.rota e servico-tokens.permitido). A trava de empresa é do módulo.
+    if (req.method === "POST" && u.pathname === servicoRegistro.ROTA) {
+      res.setHeader("Cache-Control", "no-store");
+      if (!user || !user.escopoServico) return J(res, { ok: false, erro: "rota exclusiva do token de registro" }, 403);
+      const salvo = await servicoRegistro.registrar(dbx, user, await body(req));
+      try { require("./espelho-planilhas").agendarPorDemanda(dbx, salvo.demanda_id); } catch (e) { console.error("[planilhas] " + e.message); }
+      return J(res, salvo);
     }
     // ── POST /api/tratativas (gestor registra; calcula reação) ──
     if(req.method==='POST'&&u.pathname==='/api/publicidade/metas'){

@@ -13,6 +13,8 @@ const crypto = require('node:crypto');
 
 const PREFIXO = 'bsk_';
 const RETENCAO_DIAS = 90;
+const ROTA_REGISTRO = '/api/servico/registrar-acao';   // a única rota de um token com escopo (servico-registro.js)
+const ESCRITA_DIAS_MAX = 30;                            // token de escrita vive no máximo 30 dias (renova-se, não se estica)
 // rotas que um token de serviço nunca alcança, nem em GET
 const BLOQUEADAS = [/^\/api\/admin\//, /^\/api\/gestao\//, /^\/api\/pos-venda(\/|$)/, /^\/api\/produtos(\/|$)/, /^\/api\/trocar-senha$/, /^\/api\/login$/, /^\/api\/cache\//];
 
@@ -31,6 +33,9 @@ function criarServicoTokens(db) {
       await db.exec(`CREATE TABLE IF NOT EXISTS tokens_servico_uso (id TEXT PRIMARY KEY, token_id TEXT NOT NULL, metodo TEXT, rota TEXT,
         consulta TEXT, permitido INTEGER, em TEXT NOT NULL)`);
       await db.exec('CREATE INDEX IF NOT EXISTS idx_tokens_servico_uso ON tokens_servico_uso(token_id, em)');
+      // ESCOPO (02/12/2026): NULL = token de LEITURA (o de sempre). Preenchido = token de ESCRITA restrita, ex.
+      // {"acao":"registrar","empresa":"Bsan Home"} — só alcança a rota de registro, e só naquela empresa (servico-registro.js).
+      try { await db.exec(db.IS_PG ? 'ALTER TABLE tokens_servico ADD COLUMN IF NOT EXISTS escopo TEXT' : 'ALTER TABLE tokens_servico ADD COLUMN escopo TEXT'); } catch (e) { }
       if (db.IS_PG) for (const t of ['tokens_servico', 'tokens_servico_uso']) {
         await db.exec('ALTER TABLE ' + t + ' ENABLE ROW LEVEL SECURITY');
         await db.exec('REVOKE ALL ON TABLE ' + t + ' FROM PUBLIC');
@@ -40,24 +45,32 @@ function criarServicoTokens(db) {
   }
 
   // cria um token p/ o usuário (pelo e-mail/login). Devolve o texto do token UMA vez.
-  async function criar({ email, nome, dias = 90, criadoPor = 'linha de comando' }) {
+  // registrar = nome EXATO da empresa (ex.: "Bsan Home") → token de ESCRITA só da rota de registro, nas demandas dela.
+  async function criar({ email, nome, dias = 90, criadoPor = 'linha de comando', registrar = null }) {
     await schema();
     const u = await db.get('SELECT id, nome, perfil, ativo FROM usuarios WHERE LOWER(email)=?', [String(email || '').trim().toLowerCase()]);
     if (!u) throw new Error('usuário não encontrado: ' + email);
     if (!+u.ativo) throw new Error('usuário inativo: ' + email);
+    let escopo = null;
+    if (registrar != null) {
+      const empresa = String(registrar).trim();
+      if (!empresa || !(await db.get('SELECT 1 AS ok FROM operacoes WHERE empresa=? LIMIT 1', [empresa]))) throw new Error('empresa não cadastrada em Operações (nome exato): ' + registrar);
+      if (!(dias > 0 && dias <= ESCRITA_DIAS_MAX)) throw new Error('token de escrita precisa de validade entre 1 e ' + ESCRITA_DIAS_MAX + ' dias');
+      escopo = JSON.stringify({ acao: 'registrar', empresa });
+    }
     // revogação vigente do usuário: o token morre se ela mudar (desativação/troca de perfil). Base nova ainda sem a tabela → 0.
     const m = await db.get('SELECT revogacao FROM usuario_acesso WHERE usuario_id=?', [u.id]).catch(() => null);
     const token = PREFIXO + crypto.randomBytes(32).toString('base64url');
     const id = crypto.randomUUID(), agora = new Date();
     const expira = dias > 0 ? new Date(agora.getTime() + dias * 864e5).toISOString() : null;
-    await db.run('INSERT INTO tokens_servico(id,usuario_id,nome,hash,final,revogacao,criado_em,criado_por,expira_em) VALUES(?,?,?,?,?,?,?,?,?)',
-      [id, u.id, String(nome || u.nome).slice(0, 80), hash(token), token.slice(-4), m ? +m.revogacao : 0, agora.toISOString(), criadoPor, expira]);
-    return { id, token, usuario: u.nome, perfil: u.perfil, expira_em: expira };
+    await db.run('INSERT INTO tokens_servico(id,usuario_id,nome,hash,final,revogacao,criado_em,criado_por,expira_em,escopo) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      [id, u.id, String(nome || u.nome).slice(0, 80), hash(token), token.slice(-4), m ? +m.revogacao : 0, agora.toISOString(), criadoPor, expira, escopo]);
+    return { id, token, usuario: u.nome, perfil: u.perfil, expira_em: expira, escopo: escopo ? JSON.parse(escopo) : null };
   }
 
   async function listar() {
     await schema();
-    return db.all(`SELECT t.id, t.nome, u.email, u.perfil, t.final, t.criado_em, t.expira_em, t.revogado_em, t.ultimo_uso,
+    return db.all(`SELECT t.id, t.nome, u.email, u.perfil, t.final, t.escopo, t.criado_em, t.expira_em, t.revogado_em, t.ultimo_uso,
       (SELECT COUNT(*) FROM tokens_servico_uso s WHERE s.token_id=t.id) AS usos FROM tokens_servico t LEFT JOIN usuarios u ON u.id=t.usuario_id ORDER BY t.criado_em DESC`);
   }
 
@@ -79,14 +92,24 @@ function criarServicoTokens(db) {
   async function resolver(token) {
     if (!ehTokenServico(token)) return null;
     await schema();
-    const r = await db.get('SELECT id, usuario_id, revogacao, expira_em, revogado_em FROM tokens_servico WHERE hash=?', [hash(token)]);
+    const r = await db.get('SELECT id, usuario_id, revogacao, expira_em, revogado_em, escopo FROM tokens_servico WHERE hash=?', [hash(token)]);
     if (!r || r.revogado_em) return null;
     if (r.expira_em && r.expira_em < new Date().toISOString()) return null;
-    return { tokenId: r.id, usuarioId: +r.usuario_id, revogacao: +r.revogacao };
+    // escopo ilegível NÃO vira token de leitura: o token é recusado inteiro (falha fechada)
+    let escopo = null;
+    if (r.escopo != null && r.escopo !== '') {
+      try { escopo = JSON.parse(r.escopo); } catch (e) { return null; }
+      if (!escopo || escopo.acao !== 'registrar' || typeof escopo.empresa !== 'string' || !escopo.empresa) return null;
+    }
+    return { tokenId: r.id, usuarioId: +r.usuario_id, revogacao: +r.revogacao, escopo };
   }
 
-  function permitido(metodo, rota) {
-    if (String(metodo).toUpperCase() !== 'GET') return false;
+  // token de LEITURA: só GET, fora das rotas bloqueadas. Token COM escopo: só o POST da rota de registro — nada mais, nem GET.
+  function permitido(metodo, rota, escopo = null) {
+    const m = String(metodo).toUpperCase();
+    if (escopo) return escopo.acao === 'registrar' && m === 'POST' && rota === ROTA_REGISTRO;
+    if (m !== 'GET') return false;
+    if (rota === ROTA_REGISTRO) return false;
     return !BLOQUEADAS.some(re => re.test(rota));
   }
 
@@ -109,4 +132,4 @@ function criarServicoTokens(db) {
   return { schema, criar, listar, revogar, usos, resolver, permitido, registrar };
 }
 
-module.exports = { criarServicoTokens, ehTokenServico, PREFIXO, BLOQUEADAS };
+module.exports = { criarServicoTokens, ehTokenServico, PREFIXO, BLOQUEADAS, ROTA_REGISTRO, ESCRITA_DIAS_MAX };
