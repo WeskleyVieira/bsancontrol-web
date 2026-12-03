@@ -54,7 +54,8 @@
       getItem: k => localStorage.getItem(k),
       setItem(k, v) {
         let texto = v;
-        if (k === chave) { try { const o = JSON.parse(v); o.salvoEm = Date.now(); texto = JSON.stringify(o); } catch { } }
+        // carimbo sempre ACIMA do último salvo (03/12/2026): um aparelho com relógio adiantado não trava as gravações dos outros
+        if (k === chave) { try { const o = JSON.parse(v); o.salvoEm = Math.max(Date.now(), carimbo(localStorage.getItem(k)) + 1); texto = JSON.stringify(o); } catch { } }
         localStorage.setItem(k, texto);
         if (k === chave) enviar(texto);
       }
