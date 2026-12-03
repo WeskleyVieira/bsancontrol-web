@@ -13,7 +13,7 @@
 //     Direção. O atualizar leva o banco para a Comissao_Fechada.json (comissao-fechamento-db.js) — o cálculo nunca refaz o
 //     que está fechado. Antes o painel só enfileirava e o PC fechava (fila-comandos.js), mas a rotina nunca foi agendada.
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
-const EMP_PONTO = { 'Bsan Shop': 'Ponto 1', 'Jowcase': 'Ponto 1', 'Mary Kase': 'Ponto 1', 'Pesseguinho Store': 'Ponto 1', 'Powerfull Imports': 'Ponto 2', 'Powerfull Filial': 'Ponto 2' };
+const EMP_PONTO = { 'Bsan Shop': 'Ponto 1', 'Jowcase': 'Ponto 1', 'Mary Kase': 'Ponto 1', 'Pesseguinho Store': 'Ponto 1', 'Bsan Home': 'Ponto 1', 'Powerfull Imports': 'Ponto 2', 'Powerfull Filial': 'Ponto 2' };
 const COMPARTILHADO = { 'Ponto 1 (compartilhado)': 'Ponto 1', 'Ponto 2 (compartilhado)': 'Ponto 2' };
 const BOX = 'Box Wyl';
 const EMPRESAS_CUSTO = [...Object.keys(EMP_PONTO), ...Object.keys(COMPARTILHADO), BOX];

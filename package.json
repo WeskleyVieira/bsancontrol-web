@@ -7,11 +7,11 @@
     "node": ">=20"
   },
   "dependencies": {
-    "html-to-image": "1.11.11",
-    "html2canvas": "1.4.1",
-    "jszip": "3.10.2",
     "pg": "^8.13.0",
-    "xlsx-populate": "1.21.0"
+    "xlsx-populate": "1.21.0",
+    "jszip": "3.10.2",
+    "html-to-image": "1.11.11",
+    "html2canvas": "1.4.1"
   },
   "scripts": {
     "start": "node api.js",

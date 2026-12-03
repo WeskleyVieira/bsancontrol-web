@@ -9,7 +9,7 @@
   const host=document.querySelector('.review-tools-content');if(!host||host.querySelector('.studio-appearance'))return;
   const group=make('fieldset','studio-appearance studio-ui');group.dataset.studioOwned='true';group.append(make('legend','','Identidade visual'));
   const choices=make('div','studio-brand-choices');
-  for(const[key,title,copy]of [['bsan','Bsan Shop','Ciano e lavanda'],['jowcase','Jowcase','Azul e violeta']]){
+  for(const[key,title,copy]of [['bsan','Tons suaves','Ciano e lavanda'],['jowcase','Tons intensos','Azul e violeta']]){
    const label=make('label','studio-brand-choice'),input=make('input');input.type='radio';input.name='studio-brand';input.value=key;input.checked=preferences.brand===key;input.setAttribute('aria-label','Paleta '+title);
    input.onchange=()=>{preferences.setBrand(key);appearance();};
    const swatch=make('span','studio-brand-swatch');swatch.dataset.brand=key;swatch.setAttribute('aria-hidden','true');const text=make('span');text.append(make('strong','',title),make('small','',copy));label.append(input,swatch,text);choices.append(label);

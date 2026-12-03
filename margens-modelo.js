@@ -23,13 +23,16 @@
    if(total>0)for(const r of m.rows){r.estimated=true;r.modes.push('rateio-mensal');}
    for(const ad of m.ads){const id=adKey(mkt,ad.anuncio),ck=key(id,String(ad.campanha||'')),o=reports.get(ck)||{id,campanha:String(ad.campanha||''),inv:0};o.inv+=n(ad.inv);reports.set(ck,o);}
    const pools=[...reports.values()].filter(r=>r.inv>0);if(total>totalAd)pools.push({id:'',campanha:'',inv:round(total-totalAd)});
-   for(const pool of pools){const linked=pool.id?m.rows.filter(r=>adKey(mkt,r.anuncio,r.sku)===pool.id):[],target=linked.length?linked:m.rows,byProduct=new Map();
+   // Desempenho (03/12/2026): as vendas do mês são indexadas pela chave do anúncio UMA vez. Antes cada anúncio varria
+   // todas as vendas do mês (≈5 mil × 5 mil) e a abertura do painel levava 7 s no Render. Mesma ordem e mesmo resultado.
+   const porAnuncio=new Map();if(pools.some(p=>p.id))for(const r of m.rows){const a=adKey(mkt,r.anuncio,r.sku);if(!porAnuncio.has(a))porAnuncio.set(a,[]);porAnuncio.get(a).push(r);}
+   for(const pool of pools){const linked=pool.id?(porAnuncio.get(pool.id)||[]):[],target=linked.length?linked:m.rows,byProduct=new Map();
     for(const r of target){const id=key(r.ponto||'',r.sku||'',r.anuncio||''),p=byProduct.get(id)||{ponto:r.ponto||'',sku:r.sku||'',anuncio:r.anuncio||'',titulo:r.titulo||r.tit||'',fat:0,qtd:0};p.fat+=Math.max(0,n(r.fat));p.qtd+=Math.max(0,n(r.qtd));byProduct.set(id,p);}
-    const products=[...byProduct.values()],productCosts=split(pool.inv,products,r=>products.some(p=>p.fat>0)?r.fat:r.qtd);
+    const products=[...byProduct.values()],temFat=products.some(p=>p.fat>0),productCosts=split(pool.inv,products,r=>temFat?r.fat:r.qtd);
     const specific=m.dia.filter(r=>pool.campanha&&String(r.campanha||'')===pool.campanha),daily=specific.reduce((s,r)=>s+Math.max(0,n(r.inv)),0)>0?specific:m.dia,dates=new Map();
     for(const r of daily){const d=String(r.data).slice(0,10);dates.set(d,(dates.get(d)||0)+Math.max(0,n(r.inv)));}
     if(![...dates.values()].some(v=>v>0)){dates.clear();for(const r of target)dates.set(r.date,(dates.get(r.date)||0)+Math.max(0,n(r.fat)));if(![...dates.values()].some(v=>v>0)){dates.clear();for(const r of target)dates.set(r.date,(dates.get(r.date)||0)+Math.max(0,n(r.qtd)));}}
-    const ds=[...dates].sort((a,b)=>a[0].localeCompare(b[0]));for(let p=0;p<products.length;p++){const parts=split(productCosts[p],ds,r=>r[1]);for(let d=0;d<ds.length;d++){if(!parts[d])continue;const product=products[p],date=ds[d][0],id=rowKey({...product,date,emp,mkt});let row=lookup.get(id);if(!row){row={...product,date,emp,mkt,fat:0,liq:0,mc:0,base:0,qtd:0,n:0,ctp:0,pub:0,embeddedAds:0,extra:0,missing:false,modes:[],mediaOnly:true};out.push(row);lookup.set(id,row);}row.extra=round(row.extra+parts[d]);row.estimated=true;row.modes=[...new Set([...row.modes,linked.length?'vinculo-mensal':'sem-vinculo'])];}}
+    const ds=[...dates].sort((a,b)=>a[0].localeCompare(b[0]));for(let p=0;p<products.length;p++){if(!productCosts[p])continue;const parts=split(productCosts[p],ds,r=>r[1]),modo=linked.length?'vinculo-mensal':'sem-vinculo';for(let d=0;d<ds.length;d++){if(!parts[d])continue;const product=products[p],date=ds[d][0],id=key(emp,mkt,date,product.ponto||'',product.sku||'',product.anuncio||'');let row=lookup.get(id);if(!row){row={...product,date,emp,mkt,fat:0,liq:0,mc:0,base:0,qtd:0,n:0,ctp:0,pub:0,embeddedAds:0,extra:0,missing:false,modes:[],mediaOnly:true};out.push(row);lookup.set(id,row);}row.extra=round(row.extra+parts[d]);row.estimated=true;if(!row.modes.includes(modo))row.modes=[...new Set([...row.modes,modo])];}}
    }
   }
   return out;

@@ -31,6 +31,7 @@ const financeiroConsultas = require('./financeiro-consultas');
 const gerencialRaiox = require('./gerencial-raiox');
 const vendasRaiox = require('./vendas-raiox');
 const margensConsultas = require('./margens-consultas');
+const detalheColunar = require('./detalhe-colunar');
 const publicidadeConsultas = require('./publicidade-consultas');
 const vendasExportacao = require('./vendas-exportacao');
 const posVenda = require('./pos-venda').createService(dbx);
@@ -76,6 +77,19 @@ function naFilaPesada(fn) { const p = _filaPesada.then(fn, fn); _filaPesada = p.
 let _geracao = Date.now();
 const etagDe = k => 'W/"' + _geracao.toString(36) + '-' + crypto.createHash("sha1").update(k).digest("hex").slice(0, 12) + '"';
 function gzCacheGet(k) { const e = _gzCache.get(k); if (e && Date.now() - e.t < GZ_TTL) { _gzCache.delete(k); _gzCache.set(k, e); return e.buf; } if (e) _gzCache.delete(k); return null; }
+// REAQUECIMENTO (03/12/2026, fase 1): o db-sync limpa o cache e o 1º a abrir o painel pagava a montagem (o Resultados levava
+// 7 s no Render). Guardamos as últimas consultas pesadas pedidas (rota já com o escopo aplicado + quem pediu) e, depois do
+// cache/clear, remontamos em 2º plano NA MESMA FILA das pesadas (uma por vez, sem pico de memória). O detalhe linha a linha
+// fica de fora (é o maior; continua sob demanda). Só aquece o cache — quem lê continua passando pelo login e pelo escopo.
+const _recentes = new Map(), RECENTES_MAX = 6;
+function lembrarPesada(ckey, u, user) { if (u.pathname === "/api/detalhe") return; _recentes.delete(ckey); _recentes.set(ckey, { href: u.href, user }); while (_recentes.size > RECENTES_MAX) _recentes.delete(_recentes.keys().next().value); }
+function reaquecer() {
+  const lista = [..._recentes.entries()].reverse();   // a mais recente primeiro
+  setTimeout(() => { for (const [ckey, r] of lista) naFilaPesada(async () => {
+    if (gzCacheGet(ckey)) return;
+    try { const out = await rotaGET(new URL(r.href), r.user); if (out !== null) gzCacheSet(ckey, zlib.gzipSync(JSON.stringify(out))); } catch (e) { console.warn("reaquecer", r.href.slice(0, 80), e.message); }
+  }); }, 3000).unref();
+}
 function gzCacheSet(k, buf) { let tot = buf.length; for (const e of _gzCache.values()) tot += e.buf.length; while (tot > GZ_CAP && _gzCache.size) { const first = _gzCache.keys().next().value; tot -= _gzCache.get(first).buf.length; _gzCache.delete(first); } _gzCache.set(k, { t: Date.now(), buf }); }
 // Abas macro (dataset, detalhe, vendas-agregado) mostram o grupo ao gestor.
 // Gerencial, Acompanhamento e comissão cortam pela operação. Carteira vazia nesses cortes devolve vazio.
@@ -331,9 +345,9 @@ async function rotaGET(u, user) {
     // A abertura de custos mora em /api/abertura, que é escopado a UMA operação.
     const raw = await dbx.all(`SELECT data, empresa, canal, ponto, sku, anuncio_id, titulo, pedido,
         qtd, CAST(COALESCE(receita_n,CAST(receita AS NUMERIC)) AS DOUBLE PRECISION) AS receita, CAST(COALESCE(liquido_n,CAST(liquido AS NUMERIC)) AS DOUBLE PRECISION) AS liquido, CAST(COALESCE(ctp_n,CAST(ctp AS NUMERIC)) AS DOUBLE PRECISION) AS ctp, CAST(COALESCE(imposto_n,CAST(imposto AS NUMERIC)) AS DOUBLE PRECISION) AS imposto, CAST(COALESCE(mc_real_n,CAST(mc_real AS NUMERIC)) AS DOUBLE PRECISION) AS mc_real, CAST(COALESCE(mc_comissao_n,CAST(mc_comissao AS NUMERIC)) AS DOUBLE PRECISION) AS mc_comissao, fonte_liquido, status FROM vendas WHERE ${w.join(" AND ")}`, args);
-    const detalhe = raw.map(v => ({ date: v.data, emp: v.empresa, mkt: v.canal, sku: v.sku, tit: v.titulo, ped: v.pedido,
-      anuncio: v.anuncio_id, qtd: r2(v.qtd), fat: r2(v.receita), liq: r2(v.liquido), ctp: r2(v.ctp), imp: r2(v.imposto),
-      mc: r2(v.mc_comissao), mccom: r2(v.mc_comissao), mcReal: r2(v.mc_real), mcRealInformada: v.mc_real!=null&&v.mc_real!=='', fonte: v.fonte_liquido, stat: v.status, ponto: v.ponto }));
+    const detalhe = raw.map(detalheColunar.linha);
+    // ?formato=col (03/12/2026): o mesmo conteúdo em colunas + dicionário — 4x menos JSON; o painel remonta os mesmos objetos
+    if (q.formato === "col") return { periodo: [de, ate], ms: Date.now() - t0, n: detalhe.length, formato: "col", col: detalheColunar.codificar(detalhe) };
     return { periodo: [de, ate], ms: Date.now() - t0, n: detalhe.length, detalhe };
   }
   // ── /api/abertura — custos por venda de UMA operação (sub-aba Vendas da Gerencial) ────────────
@@ -479,7 +493,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && u.pathname === "/api/cache/clear") {
       if (String(req.headers["x-bust-token"] || "") !== BUST_TOKEN) return J(res, { ok: false, erro: "token inválido" }, 403);
       const n = _gzCache.size; _gzCache.clear(); _geracao = Date.now();
-      return J(res, { ok: true, limpas: n });
+      margensConsultas.invalidar();   // rateio de Ads guardado até o db-sync (03/12/2026)
+      reaquecer();                    // remonta em 2º plano as últimas consultas pesadas (03/12/2026)
+      return J(res, { ok: true, limpas: n, reaquecendo: _recentes.size });
     }
     // ── cofre da Olist: /api/interno/olist-* (cabeçalho próprio x-olist-cofre; fora do login do painel e dos tokens de serviço) ──
     if (await olistCofre.rota(req, res, u, J, body)) return;
@@ -606,7 +622,8 @@ const server = http.createServer(async (req, res) => {
       if(u.pathname==="/api/vendas/exportar")return await vendasExportacao.enviar(req,res,dbx,Object.fromEntries(u.searchParams));
       if(u.pathname==="/api/relatorio-gerencial")return await require("./relatorio-gerencial-http").enviar(req,res,dbx,user,Object.fromEntries(u.searchParams));   // Excel do mês da operação (12/11/2026)
       // cache (gzip) das rotas pesadas, por escopo (perfil+gestor) — 1º acesso busca, demais são instantâneos
-      const pesada = (u.pathname === "/api/dataset" || u.pathname === "/api/detalhe" || u.pathname === "/api/extras" || u.pathname === "/api/margens");
+      // (03/12/2026) resultados/resumo e /skus entram: rateiam Ads (margens) e eram a espera de 7 s da abertura do painel.
+      const pesada = (u.pathname === "/api/dataset" || u.pathname === "/api/detalhe" || u.pathname === "/api/extras" || u.pathname === "/api/margens" || u.pathname === "/api/resultados/resumo" || u.pathname === "/api/resultados/skus");
       const aceitaGz = /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""));
       // cache por escopo (dados do gestor são restritos ao ponto dele; direção/coord compartilham)
       const macro = u.pathname === "/api/dataset" || u.pathname === "/api/detalhe";
@@ -616,6 +633,7 @@ const server = http.createServer(async (req, res) => {
       const assinaturaAcesso=macro?'vendas-v1':user?crypto.createHash('sha256').update(JSON.stringify(user.efetivas)).digest('hex').slice(0,24):'dev';
       const ckey = u.pathname + u.search + "#" + escopo + '#' + assinaturaAcesso;
       const etag = pesada ? etagDe(ckey) : null, vers = etag ? { ETag: etag, "Cache-Control": "private, no-cache" } : {};
+      if (pesada && aceitaGz) lembrarPesada(ckey, u, user);   // p/ reaquecer depois do próximo db-sync
       if (etag && String(req.headers["if-none-match"] || "") === etag) { res.writeHead(304, vers); return res.end(); }   // não mudou: o navegador usa a cópia dele
       if (pesada && aceitaGz) { const hit = gzCacheGet(ckey); if (hit) { res.writeHead(200, Object.assign({ "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip", "Access-Control-Allow-Origin": "*", "X-Cache": "HIT" }, vers)); return res.end(hit); } }
       if (pesada && aceitaGz) {
