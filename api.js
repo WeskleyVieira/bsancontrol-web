@@ -486,7 +486,10 @@ async function garantePrecoNovo() { if (_colPreco) return; try { await dbx.exec(
 // fila de comandos do painel → PC (fila-comandos.js). Mesma tabela nos dois lados; criada por quem chegar primeiro.
 let _colCmd = false;
 let _prefOk = false;
-async function garantePreferencias() { if (_prefOk) return; await dbx.exec("CREATE TABLE IF NOT EXISTS preferencias_usuario (usuario_id TEXT PRIMARY KEY, json TEXT NOT NULL, atualizado TEXT NOT NULL)");
+// (03/12/2026) Uma promessa só: duas leituras na mesma abertura criavam a tabela ao mesmo tempo e uma dava 500. Se falhar, a próxima tenta de novo.
+let _prefCriando = null;
+function garantePreferencias() { if (_prefOk) return Promise.resolve(); if (!_prefCriando) _prefCriando = criaPreferencias().catch(e => { _prefCriando = null; throw e; }); return _prefCriando; }
+async function criaPreferencias() { await dbx.exec("CREATE TABLE IF NOT EXISTS preferencias_usuario (usuario_id TEXT PRIMARY KEY, json TEXT NOT NULL, atualizado TEXT NOT NULL)");
   // no Supabase: RLS ligado e sem acesso pela chave pública (mesmo padrão das tabelas de usuário); só o servidor lê/grava
   if (dbx.IS_PG) { await dbx.exec("ALTER TABLE preferencias_usuario ENABLE ROW LEVEL SECURITY"); await dbx.exec("REVOKE ALL ON TABLE preferencias_usuario FROM PUBLIC"); for (const role of ["anon", "authenticated"]) if (await dbx.get("SELECT 1 ok FROM pg_roles WHERE rolname=?", [role])) await dbx.exec("REVOKE ALL ON TABLE preferencias_usuario FROM " + role); }
   _prefOk = true; }
@@ -615,6 +618,10 @@ const server = http.createServer(async (req, res) => {
       const json = o && typeof o.json === "string" ? o.json : null;
       let p = null; try { p = JSON.parse(json || "null"); } catch (e) { }
       if (!json || json.length > 200000 || !p || typeof p !== "object" || Array.isArray(p) || p.version !== 2) return J(res, { ok: false, erro: "Preferências inválidas." }, 400);
+      // cópia mais velha que a guardada (envio atrasado, outra aba antiga) não sobrescreve a mais nova (03/12/2026)
+      const atual = await dbx.get("SELECT json FROM preferencias_usuario WHERE usuario_id=?", [id]);
+      let salvoAtual = 0; try { salvoAtual = +JSON.parse(atual ? atual.json : "null")?.salvoEm || 0; } catch (e) { }
+      if (salvoAtual && +p.salvoEm > 0 && +p.salvoEm < salvoAtual) return J(res, { ok: true, ignorado: "cópia mais antiga que a do servidor" });
       const em = new Date().toISOString();
       await dbx.run("INSERT INTO preferencias_usuario(usuario_id, json, atualizado) VALUES(?,?,?) ON CONFLICT(usuario_id) DO UPDATE SET json=excluded.json, atualizado=excluded.atualizado", [id, json, em]);
       return J(res, { ok: true, atualizado: em });

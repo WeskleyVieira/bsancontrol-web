@@ -21,22 +21,28 @@
   // servidor (/api/preferencias) é lida antes de montar o layout e vale a mais recente (carimbo salvoEm); cada alteração
   // continua gravada na hora aqui e vai ao servidor logo depois. Sem servidor (arquivo local, rede fora) segue como antes.
   const carimbo = texto => { try { return +JSON.parse(texto).salvoEm || 0; } catch { return 0; } };
-  let envio = 0, pendente = null;
+  // Um envio por vez (03/12/2026): vários PUTs simultâneos chegavam fora de ordem e um antigo podia ficar por último no servidor.
+  // O que mudar durante um envio sai logo que ele termina (só a versão mais nova). Ao fechar a página, sai na hora.
+  let envio = 0, pendente = null, emVoo = false;
+  function manda(saindo) {
+    if (pendente === null || typeof authFetch !== 'function') return;
+    if (emVoo && !saindo) return;   // o envio em andamento manda o pendente quando terminar
+    const corpo = pendente; pendente = null; emVoo = true;
+    const corpoHttp = JSON.stringify({ json: corpo });
+    authFetch('/api/preferencias', { method: 'PUT', keepalive: corpoHttp.length < 60000, headers: { 'Content-Type': 'application/json' }, body: corpoHttp })
+      .catch(() => {}).finally(() => { emVoo = false; if (pendente !== null) manda(false); });
+  }
   function enviar(texto, agora) {
     pendente = texto; clearTimeout(envio);
-    const manda = () => {
-      const corpo = pendente; pendente = null;
-      if (corpo === null || typeof authFetch !== 'function') return;
-      authFetch('/api/preferencias', { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ json: corpo }) }).catch(() => {});
-    };
-    if (agora) manda(); else envio = setTimeout(manda, 800);
+    if (agora) manda(true); else envio = setTimeout(() => manda(false), 800);
   }
   window.addEventListener('pagehide', () => { if (pendente !== null) enviar(pendente, true); });
   async function sincronizar(chave) {
     if (typeof authFetch !== 'function') return;
     const parar = new AbortController(), limite = setTimeout(() => parar.abort(), 2500);
     try {
-      const r = await authFetch('/api/preferencias', { cache: 'no-store', signal: parar.signal });
+      let r = await authFetch('/api/preferencias', { cache: 'no-store', signal: parar.signal });
+      if (r.status >= 500) r = await authFetch('/api/preferencias', { cache: 'no-store', signal: parar.signal });   // 2ª chance (03/12)
       if (!r.ok) return;
       const srv = await r.json(), local = localStorage.getItem(chave);
       if (srv.json && carimbo(srv.json) > carimbo(local)) localStorage.setItem(chave, srv.json);

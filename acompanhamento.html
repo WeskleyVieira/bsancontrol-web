@@ -18067,7 +18067,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
     if(typeof authFetch!=='function') return;
     var ROTAS=['/api/margens','/api/abertura','/api/publicidade/resumo','/api/resultados/resumo','/api/resultados/skus','/api/resultados/forecast-produtos','/api/vendas/raiox'];
     var MAX=12, LIMITE=8, orig=authFetch, vistos={}, ultimoCtx='', geracao=0, timer=null;
-    function chave(){ var u=window.BCAUTH&&BCAUTH.user; return 'bc-aquecer-v1:'+((u&&u.id)||'anon'); }
+    function chave(){ var u=(typeof BCAUTH!=='undefined'&&BCAUTH)?BCAUTH.user:null; return 'bc-aquecer-v1:'+((u&&u.id)||'anon'); }   // BCAUTH é const (não fica em window)
     function val(id){ var el=document.getElementById(id); return el?String(el.value||''):''; }
     function ctx(){ return {s:val('d-start'),e:val('d-end'),ponto:val('bc-point'),emp:val('bc-company'),mkt:val('bc-marketplace')}; }
     function ehData(v){ return v.length>=7&&v.charAt(4)==='-'&&!isNaN(+v.slice(0,4)); }
