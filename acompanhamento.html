@@ -3236,7 +3236,7 @@ function comissaoFechadaIntacta(antes, depois) {
 }
 
 
-return { podeLancar, mesclarEnvio, validarEnvios, pacoteCustos, mesclarCusto, validarCustos, mesclarComissao, validarComissao, comissaoFechadaIntacta };
+return { podeLancar, mesclarEnvio, validarEnvios, pacoteCustos, rateioDoMes, mesclarCusto, validarCustos, mesclarComissao, validarComissao, comissaoFechadaIntacta };
 })();
 function lancamentoPronto(){
   if(typeof painelOnline==='function' && painelOnline()) return window._bcExtrasOk===true;
@@ -3454,7 +3454,7 @@ function _custoOpEmp(meses){
     // pool compartilhado por ponto -> rateia
     const pool={};
     CUSTOS.custos.filter(c=>c.mes===mes&&c.tipo==='compartilhado').forEach(c=>{pool[c.ponto]=(pool[c.ponto]||0)+c.valor;});
-    const rtMes=rateioDoMes(CUSTOS,mes);   // (03/12/2026) rateio com vigência: Bsan Home 10% a partir de 12/2026
+    const rtMes=Lancamento.rateioDoMes(CUSTOS,mes);   // (03/12/2026) rateio com vigência: Bsan Home 10% a partir de 12/2026
     for(const p in pool){const rt=rtMes[p]||{};for(const emp in rt)out[emp]=(out[emp]||0)+pool[p]*rt[emp];}
   });
   return out;
