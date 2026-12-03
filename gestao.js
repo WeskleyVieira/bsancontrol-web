@@ -12,6 +12,7 @@
 //     (linha + detalhe da comissão como estão no painel), quem fechou e quando; "Pago em" registra o pagamento; reabrir só a
 //     Direção. O atualizar leva o banco para a Comissao_Fechada.json (comissao-fechamento-db.js) — o cálculo nunca refaz o
 //     que está fechado. Antes o painel só enfileirava e o PC fechava (fila-comandos.js), mas a rotina nunca foi agendada.
+const { rateioDoMes } = require('./lancamento');
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const EMP_PONTO = { 'Bsan Shop': 'Ponto 1', 'Jowcase': 'Ponto 1', 'Mary Kase': 'Ponto 1', 'Pesseguinho Store': 'Ponto 1', 'Bsan Home': 'Ponto 1', 'Powerfull Imports': 'Ponto 2', 'Powerfull Filial': 'Ponto 2' };
 const COMPARTILHADO = { 'Ponto 1 (compartilhado)': 'Ponto 1', 'Ponto 2 (compartilhado)': 'Ponto 2' };
@@ -82,7 +83,8 @@ function pacoteDRE(atual, porMes) {
   }
   custos.sort((a, b) => a.mes < b.mes ? -1 : a.mes > b.mes ? 1 : 0);
   return { rateio: base.rateio || { 'Ponto 1': { 'Bsan Shop': 0.45, 'Jowcase': 0.45, 'Mary Kase': 0.05, 'Pesseguinho Store': 0.05 }, 'Ponto 2': { 'Powerfull Imports': 1, 'Powerfull Filial': 0 } },
-    custos, investimento: base.investimento || [], boxwyl: [...box.values()].sort((a, b) => a.mes < b.mes ? -1 : 1) };
+    custos, investimento: base.investimento || [], boxwyl: [...box.values()].sort((a, b) => a.mes < b.mes ? -1 : 1),
+    ...(Array.isArray(base.rateioHist) && base.rateioHist.length ? { rateioHist: base.rateioHist } : {}) };   // rateio antigo com vigência (03/12/2026)
 }
 
 // custos da EMPRESA no mês para a regra "% do lucro líquido": diretos (sem os marcados como comissão) + parte do
@@ -99,14 +101,15 @@ async function exportar(dbx, meses) {
   await schema(dbx);
   const [cart, regras, itens, inst, pac] = await Promise.all([dbx.all('SELECT * FROM gestao_carteira'), dbx.all('SELECT * FROM gestao_regra'),
     dbx.all('SELECT * FROM gestao_custo'), dbx.all('SELECT * FROM gestao_custo_mes'), dbx.get("SELECT json FROM datasets WHERE nome='custos'")]);
-  let rateio = null; try { rateio = JSON.parse(pac.json).rateio; } catch (e) { }
+  // rateio do MÊS (03/12/2026): o pacote guarda o vigente + o histórico (rateioHist) — Bsan Home entrou em dez/26 com 10%.
+  let pacote = null; try { pacote = JSON.parse(pac.json); } catch (e) { }
   const out = { gerado: new Date().toISOString(), meses: {} };
   for (const mes of meses) {
     const lista = custosDoMes(itens, inst, mes), R = regrasDoMes(regras, mes), regrasMes = {};
     for (const [op, r] of Object.entries(R)) {
       const emp = op.split(' · ')[0], lucro = /lucro/i.test(S(r.regra));
       regrasMes[op] = { paga: r.paga == null ? null : !!+r.paga, teto: num(r.teto), regra: S(r.regra) || 'metas', pct_lucro: num(r.pct_lucro), desde: r.desde,
-        custos_empresa: lucro && lista.length ? custosEmpresa(lista, emp, rateio, !!(r.rateio_desde && mes >= r.rateio_desde)) : null };
+        custos_empresa: lucro && lista.length ? custosEmpresa(lista, emp, pacote ? rateioDoMes(pacote, mes) : null, !!(r.rateio_desde && mes >= r.rateio_desde)) : null };
     }
     out.meses[mes] = { carteira: carteiraDoMes(cart, mes), regras: regrasMes, custos: lista.length };
   }

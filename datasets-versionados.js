@@ -54,6 +54,18 @@ function validar(tipo, value, antes) {
           if (['__proto__', 'constructor', 'prototype'].includes(ponto) || !mapa || typeof mapa !== 'object' || Array.isArray(mapa)) { erro = 'Ponto inválido no rateio.'; break; }
           for (const [emp, n] of Object.entries(mapa)) if (['__proto__', 'constructor', 'prototype'].includes(emp) || !numero(n) || Number(n) > 1) erro = 'Use frações de zero a um no rateio.';
         }
+        // rateioHist (03/12/2026): opcional; cada item {ate:'AAAA-MM', rateio:{ponto:{emp:fração}}}
+        if (!erro && value.rateioHist !== undefined) {
+          if (!Array.isArray(value.rateioHist)) erro = 'O histórico do rateio precisa ser uma lista.';
+          else for (const h of value.rateioHist) {
+            if (!h || !mes(h.ate) || !h.rateio || typeof h.rateio !== 'object' || Array.isArray(h.rateio)) { erro = 'Há rateio antigo sem mês final (AAAA-MM).'; break; }
+            for (const [ponto, mapa] of Object.entries(h.rateio)) {
+              if (['__proto__', 'constructor', 'prototype'].includes(ponto) || !mapa || typeof mapa !== 'object' || Array.isArray(mapa)) { erro = 'Ponto inválido no rateio antigo.'; break; }
+              for (const [emp, n] of Object.entries(mapa)) if (['__proto__', 'constructor', 'prototype'].includes(emp) || !numero(n) || Number(n) > 1) erro = 'Use frações de zero a um no rateio.';
+            }
+            if (erro) break;
+          }
+        }
         if (!erro) erro = lancamento.validarCustos(value);
       }
     }

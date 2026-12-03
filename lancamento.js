@@ -51,12 +51,27 @@ function pacoteCustos(c) {
       Object.keys(o.rateio[p] || {}).forEach(e => { rateio[p][e] = +o.rateio[p][e] || 0; });
     });
   }
-  return {
+  // rateioHist (03/12/2026): o rateio que valia ATÉ um mês ({ate:'2026-11', rateio:{ponto:{emp:fração}}}). `rateio` é o vigente.
+  // Sem isto, salvar qualquer lançamento apagava o histórico e os meses antigos passavam a usar o rateio novo.
+  const rateioHist = Array.isArray(o.rateioHist) ? o.rateioHist.filter(h => h && /^\d{4}-\d{2}$/.test(S(h.ate)) && h.rateio && typeof h.rateio === "object" && !Array.isArray(h.rateio))
+    .map(h => ({ ate: S(h.ate), rateio: JSON.parse(JSON.stringify(h.rateio)) })) : [];
+  const out = {
     rateio,
     custos: Array.isArray(o.custos) ? o.custos.map(x => Object.assign({}, x)) : [],
     investimento: Array.isArray(o.investimento) ? o.investimento.map(x => Object.assign({}, x)) : [],
     boxwyl: Array.isArray(o.boxwyl) ? o.boxwyl.map(x => Object.assign({}, x)) : []
   };
+  if (rateioHist.length) out.rateioHist = rateioHist;
+  return out;
+}
+
+// rateio que vale no mês: o vigente, trocado ponto a ponto pelo histórico de MENOR `ate` que ainda alcança o mês.
+// Ex.: rateioHist [{ate:'2026-11', Ponto 1 45/45/5/5}] → nov e antes usam 45/45; dez em diante usa o vigente (40/40/10/5/5).
+function rateioDoMes(pacote, mes) {
+  const o = pacote && typeof pacote === "object" ? pacote : {}, m = S(mes).slice(0, 7), out = Object.assign({}, o.rateio || {});
+  const hist = (Array.isArray(o.rateioHist) ? o.rateioHist : []).filter(h => h && h.rateio && m && m <= S(h.ate)).sort((a, b) => S(a.ate) < S(b.ate) ? 1 : -1);
+  for (const h of hist) Object.keys(h.rateio).forEach(p => { out[p] = h.rateio[p]; });
+  return out;
 }
 
 function mesclarCusto(pacote, linha) {
@@ -137,6 +152,11 @@ function validarCustos(c) {
     const soma = vals.reduce((a, b) => a + (+b || 0), 0);
     if (Math.abs(soma - 1) > 0.001) return "O rateio de cada ponto tem de somar 100%.";
   }
+  for (const h of p.rateioHist || []) for (const ponto of Object.keys(h.rateio)) {
+    const vals = Object.values(h.rateio[ponto] || {});
+    if (!vals.length) continue;
+    if (Math.abs(vals.reduce((a, b) => a + (+b || 0), 0) - 1) > 0.001) return "O rateio antigo de " + ponto + " (até " + h.ate + ") tem de somar 100%.";
+  }
   return "";
 }
 
@@ -186,6 +206,6 @@ function comissaoFechadaIntacta(antes, depois) {
 }
 
 module.exports = {
-  podeLancar, mesclarEnvio, validarEnvios, pacoteCustos, mesclarCusto, validarCustos,
+  podeLancar, mesclarEnvio, validarEnvios, pacoteCustos, rateioDoMes, mesclarCusto, validarCustos,
   mesclarComissao, validarComissao, comissaoFechadaIntacta
 };

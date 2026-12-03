@@ -8,6 +8,8 @@
  const fields=['fat','liq','ctp','imp','mc','real','pub','afil','n','realMissing','missing','provis','devN','devReal'];
  function blank(){return Object.fromEntries(fields.map(k=>[k,0]));}
  function sum(rows){const out=blank();for(const r of rows)for(const k of fields)out[k]+=n(r[k]);for(const k of fields)if(!['n','realMissing','missing','provis','devN'].includes(k))out[k]=money(out[k]);return out;}
+ // rateio do mês (03/12/2026): o vigente, trocado pelo histórico (rateioHist: {ate,rateio}) de menor `ate` que alcança o mês.
+ const rateioDoMes=(c,mes)=>{const out=Object.assign({},c?.rateio||{});(Array.isArray(c?.rateioHist)?c.rateioHist:[]).filter(h=>h&&h.rateio&&mes<=String(h.ate||'')).sort((x,y)=>String(x.ate)<String(y.ate)?1:-1).forEach(h=>Object.keys(h.rateio).forEach(p=>{out[p]=h.rateio[p];}));return out;};
  const affiliate=r=>/afiliad|\bCVAF\b/i.test(String(r.fonte||'')+' '+String(r.campanha||''));
  function model({rows=[],costs=null,ads=[],campaigns=[],scope={},from,to,points={}}){
   const ms=months(from,to);if(!ms.length)throw Error('Competências inválidas.');
@@ -26,9 +28,9 @@
    if(r.tipo==='direto'){
     if(scope.emp&&r.emp!==scope.emp)continue;const e=ensure(r.mes,r.emp||'Estrutura sem empresa',r.ponto);if(structureApplicable)e.direct=money(e.direct+n(r.valor));details.push({month:r.mes,emp:r.emp,ponto:r.ponto,type:'Direto',description:String(r.descricao||''),source:money(r.valor),allocated:structureApplicable?money(r.valor):null,weight:null});
    }else if(r.tipo==='compartilhado'){
-    const weights=Object.entries(c?.rateio?.[r.ponto]||{}).filter(([e,w])=>number(w)!==null&&n(w)>=0),weight=weights.reduce((s,[,w])=>s+n(w),0),valid=Math.abs(weight-1)<1e-8&&weights.length>0;
+    const rt=rateioDoMes(c,r.mes),weights=Object.entries(rt?.[r.ponto]||{}).filter(([e,w])=>number(w)!==null&&n(w)>=0),weight=weights.reduce((s,[,w])=>s+n(w),0),valid=Math.abs(weight-1)<1e-8&&weights.length>0;
     if(!valid){addIssue('allocation','Rateio de '+r.ponto+' não fecha 100%. O pool fica sem atribuição por empresa.');if(!scope.emp&&structureApplicable){const e=ensure(r.mes,'Estrutura sem empresa',r.ponto);e.unassigned=true;e.shared=money(e.shared+n(r.valor));}details.push({month:r.mes,emp:'Sem atribuição',ponto:r.ponto,type:'Compartilhado pendente',description:String(r.descricao||''),source:money(r.valor),allocated:!scope.emp&&structureApplicable?money(r.valor):null,weight:null});continue;}
-    for(const[emp,value]of allocate(r.valor,weights)){if(scope.emp&&emp!==scope.emp)continue;const e=ensure(r.mes,emp,r.ponto);if(structureApplicable)e.shared=money(e.shared+value);details.push({month:r.mes,emp,ponto:r.ponto,type:'Compartilhado',description:String(r.descricao||''),source:money(r.valor),allocated:structureApplicable?value:null,weight:n(c.rateio[r.ponto][emp])});}
+    for(const[emp,value]of allocate(r.valor,weights)){if(scope.emp&&emp!==scope.emp)continue;const e=ensure(r.mes,emp,r.ponto);if(structureApplicable)e.shared=money(e.shared+value);details.push({month:r.mes,emp,ponto:r.ponto,type:'Compartilhado',description:String(r.descricao||''),source:money(r.valor),allocated:structureApplicable?value:null,weight:n(rt[r.ponto][emp])});}
    }else addIssue('invalid','Tipo de custo desconhecido na origem.');
   }
   if(scope.mkt)addIssue('channel','Estrutura pertence à empresa/ponto e não tem rateio por marketplace. A leitura deste canal termina antes da estrutura; resultado e equilíbrio ficam indisponíveis.');
@@ -59,7 +61,7 @@
   if(total.missing)addIssue('missing','Há campos financeiros ausentes na base. Valores disponíveis não certificam a composição completa.');
   if(total.provis)addIssue('provisional',total.provis+' linha(s) com líquido provisório; resultado ainda pode mudar.');
   if(lines.some(r=>!r.hasSales&&r.cost>0))addIssue('nosales','Há estrutura atribuída a empresa sem venda finalizada no recorte. Esses custos permanecem na leitura.');
-  if(details.some(r=>r.type==='Compartilhado'))addIssue('historical','O rateio de estrutura é o cadastro vigente, sem data de vigência histórica. Não reconstitui fotografias fechadas.');
+  if(details.some(r=>r.type==='Compartilhado'))addIssue('historical',Array.isArray(c?.rateioHist)&&c.rateioHist.length?'O rateio de estrutura segue a vigência cadastrada por mês (ex.: Bsan Home a partir de 12/2026). Não reconstitui fotografias fechadas.':'O rateio de estrutura é o cadastro vigente, sem data de vigência histórica. Não reconstitui fotografias fechadas.');
   const fixedKnown=structureApplicable&&c!==null&&!missingMonths.length,rate=total.fat>0?total.after/total.fat:null,equilibrium=fixedKnown&&complete&&rate>0?money(total.cost/rate):null;
   const monthly=ms.map(month=>{const rs=lines.filter(r=>r.month===month),s=sum(rs),media=money(rs.reduce((v,r)=>v+r.media,0)),cost=money(rs.reduce((v,r)=>v+r.cost,0));return{month,...s,media,cost,available:money(s.real-media-cost),result:rs.length&&(s.n>0||cost!==0||media!==0)&&rs.every(r=>r.complete)?money(s.real-media-cost):null};});
   const companies=[...new Set(lines.map(r=>r.emp))].sort().map(emp=>{const rs=lines.filter(r=>r.emp===emp),s=sum(rs),media=money(rs.reduce((v,r)=>v+r.media,0)),cost=money(rs.reduce((v,r)=>v+r.cost,0));return{emp,...s,media,cost,available:money(s.real-media-cost),result:(s.n>0||cost!==0||media!==0)&&rs.every(r=>r.complete)?money(s.real-media-cost):null};});
