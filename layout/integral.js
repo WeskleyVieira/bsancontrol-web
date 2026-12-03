@@ -119,7 +119,7 @@
   // A ordem muda somente entre irmãos: não desloca um componente para fora do seu contexto original.
   if(s.order.length){const ranked=items.slice().sort((a,b)=>(s.order.indexOf(a.id)<0?999:s.order.indexOf(a.id))-(s.order.indexOf(b.id)<0?999:s.order.indexOf(b.id)));for(const item of ranked){const siblings=ranked.filter(x=>x.widget.parentElement===item.widget.parentElement);if(siblings.length>1)for(const other of siblings)item.widget.parentElement.append(other.widget);}}
  }
- function preset(mode){settings().mode=mode;settings().items={};persist();apply();}
+ function preset(mode){const s=settings();if(s.mode!==mode){s.itemsModo={...(s.itemsModo||{}),[s.mode||'essential']:s.items||{}};s.mode=mode;s.items={...(s.itemsModo[mode]||{})};}persist();apply();}   // (03/12/2026) não apaga as escolhas da outra visão
  const modal=el('dialog','review-dialog review-ui');modal.setAttribute('aria-labelledby','review-dialog-title');document.body.append(modal);modal.addEventListener('close',restore);
  function dialog(title,owner=document.body){restore();if(modal.parentElement!==owner)owner.append(modal);modal.replaceChildren();const head=el('header'),h=el('h2','',title);h.id='review-dialog-title';modal.classList.remove('review-full');
   const full=button('Tela cheia',()=>{

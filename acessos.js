@@ -34,6 +34,8 @@
  function pagina(user,page,sub){const can=k=>pode(user,k);if(page==='pos-venda')return can('posvenda.ver');if(page==='cadastro-produtos')return can('produtos.ver');if(page==='gerencial'){if(sub==='comissao')return can('comissao.ver');return can('gestao.ver')&&(sub!=='full'||can('estoque.ver'));}if(page==='dre')return can('dre.ver');if(page==='acompanhamento')return can('acompanhamento.ver');if(page==='envios')return can('envios.ver');if(page==='estoque')return can('estoque.ver');if(page==='projecao')return can('estoque.ver')&&can('vendas.ver');return can('vendas.ver');}
  function rota(user,method,path){
   if(path==='/api/health'||path==='/api/sessao'||path==='/api/trocar-senha')return true;
+  // /api/preferencias (03/12/2026): a personalização do próprio layout — todo perfil logado; token de serviço não
+  if(path==='/api/preferencias')return (method==='GET'||method==='PUT')&&!!user?.id&&!user?.escopoServico&&!user?.servico;
   if(path==='/api/produtos'||path.startsWith('/api/produtos/'))return pode(user,'produtos.ver');
   if(path==='/api/pos-venda/acessos')return user?.perfil==='direcao';
   if(path.startsWith('/api/pos-venda/'))return pode(user,method==='POST'?'posvenda.tratar':'posvenda.ver');

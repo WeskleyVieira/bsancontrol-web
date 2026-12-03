@@ -10100,7 +10100,40 @@ function toggleTheme(){
   const btn = document.getElementById('theme-btn');
   btn.textContent = isDark ? '🌙' : '☀️';
   btn.title = isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro';
-  setTimeout(()=>{ try{renderAll();}catch(e){} }, 50);
+  // (03/12/2026, fase 1-B) Trocar o tema só troca as cores dos gráficos já desenhados. Antes chamava renderAll(), que refazia
+  // todas as telas e as buscas no servidor, e o painel parecia recarregar. Se algo falhar, volta ao jeito antigo.
+  // Com a camada visual (areas.js), bcVisualRefresh() recolore os gráficos da tela aberta (tinta/grade por tema) e os das outras
+  // telas quando aparecem. Testado no ar em 03/12: 51 ms e nenhuma busca ao servidor (antes: renderAll + /api/abertura + /api/margens).
+  setTimeout(()=>{ try{ bcRecolorirGraficos(isDark); if(typeof bcVisualRefresh==='function') bcVisualRefresh(); else if(typeof Chart!=='function') renderAll(); }catch(e){ try{renderAll();}catch(_){} } }, 50);
+}
+// Pares de cor que o painel escolhe por tema (isDark ? escuro : claro). Valor achado na configuração do gráfico é trocado
+// pelo par do outro tema. '#fff'/'#ffffff' ↔ '#101520' só em borderColor (contorno das roscas), para não pegar branco de verdade.
+const BC_TEMA_PARES=[['#8891a8','#556070'],['#3d4760','#9aa3b0'],['#c9cfdd','#2a3340'],['rgba(255,255,255,.04)','rgba(0,0,0,.06)'],
+  ['rgba(255,255,255,.05)','rgba(0,0,0,.07)'],['rgba(255,255,255,.40)','rgba(0,0,0,.30)'],['#ccc','#333']];
+function bcRecolorirGraficos(escuro){
+  if(typeof Chart!=='function'||!Chart.instances)return false;
+  const troca=new Map();
+  for(const [d,l] of BC_TEMA_PARES){ if(escuro){ if(!troca.has(l))troca.set(l,d); } else if(!troca.has(d))troca.set(d,l); }
+  if(escuro)troca.set('rgba(0,0,0,.07)','rgba(255,255,255,.05)');else troca.set('rgba(255,255,255,.05)','rgba(0,0,0,.07)');
+  const contorno=escuro?{'#fff':'#101520','#ffffff':'#101520'}:{'#101520':'#fff'};
+  const vistos=new WeakSet();
+  const andar=(o,prof)=>{
+    if(!o||typeof o!=='object'||prof>8||vistos.has(o))return; vistos.add(o);
+    for(const k of Object.keys(o)){
+      if(k==='data'&&Array.isArray(o[k]))continue;   // valores do gráfico: nunca mexe
+      const v=o[k];
+      if(typeof v==='string'){ const t=troca.get(v)||(k==='borderColor'&&contorno[v]); if(t)o[k]=t; }
+      else if(Array.isArray(v)){ if(k==='borderColor')o[k]=v.map(x=>typeof x==='string'&&(troca.get(x)||contorno[x])||x); }
+      else if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype)andar(v,prof+1);
+    }
+  };
+  for(const ch of Object.values(Chart.instances)){
+    if(!ch||!ch.config)continue;
+    andar(ch.config.options,0);
+    for(const ds of (ch.config.data&&ch.config.data.datasets)||[])andar(ds,1);
+    ch.update('none');
+  }
+  return true;
 }
 
 // ═══════ SAVE NEW DASHBOARD ═══════
@@ -18026,6 +18059,76 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
   window.bcCarregaDetalhe = bcCarregaDetalhe;
   window.bcGarantePeriodo = bcGarantePeriodo;
 
+  // <bc-aquecer> PRÉ-CARGA DAS ABAS (03/12/2026, fase 1-B). Cada aba buscava o próprio dado só quando era aberta: a 1ª visita a
+  // Panorama/Publicidade/Forecast no período esperava 2–5 s. Aqui o navegador APRENDE o endereço que cada aba pede (por usuário,
+  // no localStorage) e, quando período/empresa/marketplace mudam, pede esses endereços em 2º plano, um por vez, com x-bc-pre: o
+  // servidor só monta se a fila estiver vazia (senão 204) e guarda pronto; ao abrir a aba vem do cache (ou 304). Não muda dado.
+  (function(){
+    if(typeof authFetch!=='function') return;
+    var ROTAS=['/api/margens','/api/abertura','/api/publicidade/resumo','/api/resultados/resumo','/api/resultados/skus','/api/resultados/forecast-produtos','/api/vendas/raiox'];
+    var MAX=12, LIMITE=8, orig=authFetch, vistos={}, ultimoCtx='', geracao=0, timer=null;
+    function chave(){ var u=window.BCAUTH&&BCAUTH.user; return 'bc-aquecer-v1:'+((u&&u.id)||'anon'); }
+    function val(id){ var el=document.getElementById(id); return el?String(el.value||''):''; }
+    function ctx(){ return {s:val('d-start'),e:val('d-end'),ponto:val('bc-point'),emp:val('bc-company'),mkt:val('bc-marketplace')}; }
+    function ehData(v){ return v.length>=7&&v.charAt(4)==='-'&&!isNaN(+v.slice(0,4)); }
+    function ler(){ try{ var l=JSON.parse(localStorage.getItem(chave())||'[]'); return Array.isArray(l)?l:[]; }catch(e){ return []; } }
+    function gravar(l){ try{ localStorage.setItem(chave(),JSON.stringify(l.slice(0,MAX))); }catch(e){} }
+    function dec(v){ try{ return decodeURIComponent(v.split('+').join(' ')); }catch(e){ return v; } }
+    // molde = o endereço com {s},{e},{emp},{mkt},{ponto} no lugar dos valores do contexto (mantém a codificação original: + ou %20)
+    function molde(url,c){
+      var u=new URL(url,location.origin); if(ROTAS.indexOf(u.pathname)<0||!c.s||!c.e||c.s===c.e) return null;
+      var q=u.search.slice(1), partes=[], ok=true;
+      (q?q.split('&'):[]).forEach(function(par){
+        var i=par.indexOf('='), k=i<0?par:par.slice(0,i), raw=i<0?'':par.slice(i+1), v=dec(raw);
+        var t=v===c.s?'{s}':v===c.e?'{e}':(v&&v===c.emp)?'{emp}':(v&&v===c.mkt)?'{mkt}':(v&&v===c.ponto)?'{ponto}':null;
+        if(t===null){ if(ehData(v)) ok=false; partes.push([k,raw,0]); } else partes.push([k,t,raw.indexOf('+')>=0?1:0]);
+      });
+      if(!ok) return null;
+      return {p:u.pathname,q:partes,id:u.pathname+'?'+partes.map(function(x){return x[0]+'='+x[1];}).join('&')};
+    }
+    function montar(m,c){
+      return m.p+(m.q.length?'?'+m.q.map(function(x){
+        var t=x[1], v=t==='{s}'?c.s:t==='{e}'?c.e:t==='{emp}'?c.emp:t==='{mkt}'?c.mkt:t==='{ponto}'?c.ponto:null;
+        if(v===null) return x[0]+'='+t;
+        var enc=encodeURIComponent(v); if(x[2]) enc=enc.split('%20').join('+');
+        return x[0]+'='+enc;
+      }).join('&'):'');
+    }
+    function registrar(url,c){ var m=molde(url,c); if(!m) return; var l=ler().filter(function(x){ return x&&x.id!==m.id; }); l.unshift(m); gravar(l); }
+    function esquecer(id){ gravar(ler().filter(function(x){ return x&&x.id!==id; })); }
+    function agendar(c){
+      var k=[c.s,c.e,c.ponto,c.emp,c.mkt].join('|'); if(k===ultimoCtx) return; ultimoCtx=k; geracao++; var g=geracao;
+      clearTimeout(timer); timer=setTimeout(function(){ aquecer(c,g); },2500);
+    }
+    function espera(ms){ return new Promise(function(ok){ setTimeout(ok,ms); }); }
+    async function aquecer(c,g){
+      var l=ler(), feitos=0, ocupado=0;
+      for(var i=0;i<l.length&&feitos<LIMITE;i++){
+        if(g!==geracao) return;
+        if(document.hidden){ await espera(3000); i--; continue; }
+        var url=montar(l[i],c); if(vistos[url]) continue;
+        try{
+          var r=await orig(url,{cache:'no-cache',headers:{'x-bc-pre':'1'}});
+          if(r.status===204){ if(++ocupado>8) return; await espera(3000); i--; continue; }   // servidor ocupado com o que o usuário pediu
+          if(r.status===403||r.status===404){ esquecer(l[i].id); continue; }
+          vistos[url]=1; if(r.ok){ await r.arrayBuffer(); feitos++; }
+        }catch(e){}
+      }
+    }
+    authFetch=async function(url,opts){
+      var r=await orig.apply(this,arguments);
+      try{
+        var h=opts&&opts.headers, metodo=String((opts&&opts.method)||'GET').toUpperCase();
+        if(metodo==='GET'&&!(h&&h['x-bc-pre'])&&r&&r.ok&&typeof url==='string'&&url.indexOf('/api/')>=0){
+          var a=new URL(url,location.origin), c=ctx(); vistos[a.pathname+a.search]=1; registrar(url,c); agendar(c);
+        }
+      }catch(e){}
+      return r;
+    };
+    window.bcAquecer={moldes:ler,contexto:ctx};   // p/ conferência no console
+  })();
+  // </bc-aquecer>
+
   // ── abertura de custos por venda: SOB DEMANDA, uma operação por vez ──────────────────────────
   // Não vem no /api/detalhe de propósito. Lá são 148k linhas, e levar 16 campos a mais em cada uma
   // subiu o pico de 137 MB para 249 MB e matou o serviço por falta de memória (exit 134 / 502).
@@ -18143,6 +18246,8 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  function pagina(user,page,sub){const can=k=>pode(user,k);if(page==='pos-venda')return can('posvenda.ver');if(page==='cadastro-produtos')return can('produtos.ver');if(page==='gerencial'){if(sub==='comissao')return can('comissao.ver');return can('gestao.ver')&&(sub!=='full'||can('estoque.ver'));}if(page==='dre')return can('dre.ver');if(page==='acompanhamento')return can('acompanhamento.ver');if(page==='envios')return can('envios.ver');if(page==='estoque')return can('estoque.ver');if(page==='projecao')return can('estoque.ver')&&can('vendas.ver');return can('vendas.ver');}
  function rota(user,method,path){
   if(path==='/api/health'||path==='/api/sessao'||path==='/api/trocar-senha')return true;
+  // /api/preferencias (03/12/2026): a personalização do próprio layout — todo perfil logado; token de serviço não
+  if(path==='/api/preferencias')return (method==='GET'||method==='PUT')&&!!user?.id&&!user?.escopoServico&&!user?.servico;
   if(path==='/api/produtos'||path.startsWith('/api/produtos/'))return pode(user,'produtos.ver');
   if(path==='/api/pos-venda/acessos')return user?.perfil==='direcao';
   if(path.startsWith('/api/pos-venda/'))return pode(user,method==='POST'?'posvenda.tratar':'posvenda.ver');

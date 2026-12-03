@@ -70,7 +70,10 @@ const GZ_CAP = 48 * 1024 * 1024;
 // ano inteiro cada montagem passa de 100 MB (linhas do banco + objetos + JSON + gzip) e os picos somados estouravam os 512 MB.
 // Na falta de cache, uma montagem por vez; cache HIT e 304 não entram na fila.
 let _filaPesada = Promise.resolve();
-function naFilaPesada(fn) { const p = _filaPesada.then(fn, fn); _filaPesada = p.then(() => {}, () => {}); return p; }
+// _pesadasNaFila (03/12/2026, fase 1-B): quantas montagens estão na fila/rodando. A pré-carga do navegador (x-bc-pre) só entra
+// com a fila vazia, para nunca atrasar o que o usuário pediu.
+let _pesadasNaFila = 0;
+function naFilaPesada(fn) { _pesadasNaFila++; const p = _filaPesada.then(fn, fn); _filaPesada = p.then(() => {}, () => {}); p.then(() => { _pesadasNaFila--; }, () => { _pesadasNaFila--; }); return p; }
 // VERSÃO DOS DADOS (ETag): muda a cada db-sync (cache/clear), a cada escrita que mexe nos extras e a cada reinício. O navegador guarda a
 // resposta e, na próxima abertura, só pergunta "mudou?" (If-None-Match) → 304 sem corpo e SEM consultar o banco. Corta o tráfego
 // do Render (4,8 GB de respostas em out/26) e o egress do Supabase: cada usuário baixa os dados 1x por atualização, não 1x por abertura.
@@ -482,6 +485,11 @@ async function garantePrecoNovo() { if (_colPreco) return; try { await dbx.exec(
   _colPreco = true; }
 // fila de comandos do painel → PC (fila-comandos.js). Mesma tabela nos dois lados; criada por quem chegar primeiro.
 let _colCmd = false;
+let _prefOk = false;
+async function garantePreferencias() { if (_prefOk) return; await dbx.exec("CREATE TABLE IF NOT EXISTS preferencias_usuario (usuario_id TEXT PRIMARY KEY, json TEXT NOT NULL, atualizado TEXT NOT NULL)");
+  // no Supabase: RLS ligado e sem acesso pela chave pública (mesmo padrão das tabelas de usuário); só o servidor lê/grava
+  if (dbx.IS_PG) { await dbx.exec("ALTER TABLE preferencias_usuario ENABLE ROW LEVEL SECURITY"); await dbx.exec("REVOKE ALL ON TABLE preferencias_usuario FROM PUBLIC"); for (const role of ["anon", "authenticated"]) if (await dbx.get("SELECT 1 ok FROM pg_roles WHERE rolname=?", [role])) await dbx.exec("REVOKE ALL ON TABLE preferencias_usuario FROM " + role); }
+  _prefOk = true; }
 async function garanteComandos() { if (_colCmd) return;
   await dbx.exec(`CREATE TABLE IF NOT EXISTS comandos (id TEXT PRIMARY KEY, criado_em TEXT, pedido_por TEXT, perfil TEXT, gestor TEXT, tipo TEXT,
     demanda_id TEXT, empresa TEXT, anuncio TEXT, estado TEXT, resultado TEXT, atualizado_em TEXT)`);
@@ -548,7 +556,7 @@ const server = http.createServer(async (req, res) => {
     // ── POST /api/tratativas (gestor registra; calcula reação) ──
     if(req.method==='POST'&&u.pathname==='/api/publicidade/metas'){
       if(!user||!acessos.rota(user,'POST',u.pathname))return J(res,{erro:'Seu acesso não permite definir metas de publicidade.'},403);
-      const out=await publicidadeConsultas.salvarMeta(dbx,await body(req),user);_gzCache.clear();return J(res,out);
+      const out=await publicidadeConsultas.salvarMeta(dbx,await body(req),user);_gzCache.clear();_geracao=Math.max(Date.now(),_geracao+1);return J(res,out);   // (03/12) muda a versão: o navegador não reaproveita (304) o resumo antigo
     }
     if (req.method === "POST" && u.pathname === "/api/tratativas") {
       if (AUTH_REQ && !user) return J(res, { ok: false, erro: "não autenticado" }, 401);
@@ -587,6 +595,30 @@ const server = http.createServer(async (req, res) => {
         [cmd.id, cmd.criado_em, cmd.pedido_por, cmd.perfil, cmd.gestor, cmd.tipo, cmd.demanda_id, cmd.empresa, cmd.anuncio, cmd.estado, cmd.resultado, cmd.atualizado_em]);
       return J(res, { ok: true, comando: cmd });
     }
+    // PREFERÊNCIAS DO LAYOUT NO SERVIDOR (03/12/2026, fase 1-B): a personalização (indicadores, tamanhos, tema) ficava só no
+    // localStorage do navegador — outro computador, o celular ou limpar o navegador perdia tudo. Cada usuário lê e grava SÓ a
+    // própria (id da sessão); token de serviço não entra; até 200 KB; tem de ser o JSON das preferências (version 2).
+    if (u.pathname === "/api/preferencias" && (req.method === "GET" || req.method === "PUT")) {
+      res.setHeader("Cache-Control", "no-store");
+      if (!user || !user.id || user.escopoServico || user.servico || !acessos.rota(user, req.method, u.pathname)) return J(res, { ok: false, erro: "Sessão inválida." }, 401);
+      await garantePreferencias();
+      const id = String(user.id);
+      if (req.method === "GET") {
+        const r = await dbx.get("SELECT json, atualizado FROM preferencias_usuario WHERE usuario_id=?", [id]);
+        return J(res, { ok: true, json: r ? r.json : null, atualizado: r ? r.atualizado : null });
+      }
+      if (+req.headers["content-length"] > 210000) { req.resume(); return J(res, { ok: false, erro: "Preferências grandes demais." }, 413); }
+      let grande = false;
+      const texto = await new Promise((ok, falha) => { let b = ""; req.on("data", c => { if (grande) return; b += c; if (b.length > 210000) { grande = true; b = ""; } }); req.on("end", () => ok(b)); req.on("error", falha); }).catch(() => null);
+      if (grande) return J(res, { ok: false, erro: "Preferências grandes demais." }, 413);
+      let o = null; try { o = JSON.parse(texto || "{}"); } catch (e) { }
+      const json = o && typeof o.json === "string" ? o.json : null;
+      let p = null; try { p = JSON.parse(json || "null"); } catch (e) { }
+      if (!json || json.length > 200000 || !p || typeof p !== "object" || Array.isArray(p) || p.version !== 2) return J(res, { ok: false, erro: "Preferências inválidas." }, 400);
+      const em = new Date().toISOString();
+      await dbx.run("INSERT INTO preferencias_usuario(usuario_id, json, atualizado) VALUES(?,?,?) ON CONFLICT(usuario_id) DO UPDATE SET json=excluded.json, atualizado=excluded.atualizado", [id, json, em]);
+      return J(res, { ok: true, atualizado: em });
+    }
     // O pacote só é substituído se a versão lida ainda é a do banco.
     if (req.method === "POST" && ["/api/envios", "/api/custos", "/api/comissao"].includes(u.pathname)) {
       const tipo = u.pathname.slice(5);
@@ -612,7 +644,7 @@ const server = http.createServer(async (req, res) => {
       else if(req.method==='POST' && u.pathname==='/api/admin/restaurar') result=await usuarios.arquivar(user,await body(req),true);
       else if(req.method==='POST' && u.pathname==='/api/admin/excluir') result=await usuarios.excluir(user,await body(req));
       else return J(res,{ok:false,erro:'Rota administrativa não encontrada.'},404);
-      if(req.method!=='GET')for(const k of [..._gzCache.keys()]) _gzCache.delete(k);
+      if(req.method!=='GET'){for(const k of [..._gzCache.keys()]) _gzCache.delete(k);_geracao=Math.max(Date.now(),_geracao+1);}
       return J(res,result);
     }
     // ── GET da API ──
@@ -623,7 +655,11 @@ const server = http.createServer(async (req, res) => {
       if(u.pathname==="/api/relatorio-gerencial")return await require("./relatorio-gerencial-http").enviar(req,res,dbx,user,Object.fromEntries(u.searchParams));   // Excel do mês da operação (12/11/2026)
       // cache (gzip) das rotas pesadas, por escopo (perfil+gestor) — 1º acesso busca, demais são instantâneos
       // (03/12/2026) resultados/resumo e /skus entram: rateiam Ads (margens) e eram a espera de 7 s da abertura do painel.
-      const pesada = (u.pathname === "/api/dataset" || u.pathname === "/api/detalhe" || u.pathname === "/api/extras" || u.pathname === "/api/margens" || u.pathname === "/api/resultados/resumo" || u.pathname === "/api/resultados/skus");
+      // (03/12/2026, fase 1-B) + abertura, publicidade/resumo, forecast-produtos e vendas/raiox: só leem vendas/Ads/metas (mudam no
+      // db-sync, que limpa o cache; a meta de publicidade limpa ao salvar). Entram para a pré-carga das abas valer.
+      const pesada = (u.pathname === "/api/dataset" || u.pathname === "/api/detalhe" || u.pathname === "/api/extras" || u.pathname === "/api/margens" || u.pathname === "/api/resultados/resumo" || u.pathname === "/api/resultados/skus"
+        || u.pathname === "/api/abertura" || u.pathname === "/api/publicidade/resumo" || u.pathname === "/api/resultados/forecast-produtos" || u.pathname === "/api/vendas/raiox");
+      const pre = req.headers["x-bc-pre"] === "1";   // pré-carga do navegador: baixa prioridade
       const aceitaGz = /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""));
       // cache por escopo (dados do gestor são restritos ao ponto dele; direção/coord compartilham)
       const macro = u.pathname === "/api/dataset" || u.pathname === "/api/detalhe";
@@ -633,9 +669,10 @@ const server = http.createServer(async (req, res) => {
       const assinaturaAcesso=macro?'vendas-v1':user?crypto.createHash('sha256').update(JSON.stringify(user.efetivas)).digest('hex').slice(0,24):'dev';
       const ckey = u.pathname + u.search + "#" + escopo + '#' + assinaturaAcesso;
       const etag = pesada ? etagDe(ckey) : null, vers = etag ? { ETag: etag, "Cache-Control": "private, no-cache" } : {};
-      if (pesada && aceitaGz) lembrarPesada(ckey, u, user);   // p/ reaquecer depois do próximo db-sync
+      if (pesada && aceitaGz && !pre) lembrarPesada(ckey, u, user);   // p/ reaquecer depois do próximo db-sync
       if (etag && String(req.headers["if-none-match"] || "") === etag) { res.writeHead(304, vers); return res.end(); }   // não mudou: o navegador usa a cópia dele
       if (pesada && aceitaGz) { const hit = gzCacheGet(ckey); if (hit) { res.writeHead(200, Object.assign({ "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip", "Access-Control-Allow-Origin": "*", "X-Cache": "HIT" }, vers)); return res.end(hit); } }
+      if (pre && (!pesada || !aceitaGz || _pesadasNaFila > 0)) { res.writeHead(204, { "Cache-Control": "no-store" }); return res.end(); }   // ocupado: a pré-carga tenta depois
       if (pesada && aceitaGz) {
         // monta na fila; quem esperou relê o cache (outra aba/usuário pode ter montado a mesma chave enquanto isso)
         const buf = await naFilaPesada(async () => { const hit = gzCacheGet(ckey); if (hit) return hit;
