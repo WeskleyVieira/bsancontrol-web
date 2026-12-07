@@ -88,6 +88,10 @@
       return;
     }
     identity = current;
-    activate().catch(error => console.error('Falha ao iniciar o novo layout.', error));
+    // A capa fica até o layout novo terminar (trava do 1º frame em layout/http.js); vale também logo após o login.
+    const raiz = document.documentElement;
+    raiz.setAttribute('data-layout-pendente', '');
+    activate().catch(error => console.error('Falha ao iniciar o novo layout.', error))
+      .finally(() => raiz.removeAttribute('data-layout-pendente'));
   });
 })();

@@ -12,7 +12,20 @@ for (const file of [
 assets.set('/layout/vendor/html-to-image.js', () => require.resolve('html-to-image/dist/html-to-image.js'));
 assets.set('/layout/vendor/html2canvas.js', () => require.resolve('html2canvas/dist/html2canvas.min.js'));
 
+// TRAVA DO 1º FRAME (07/12/2026): o layout novo só é montado depois que a sessão é validada (boot.js busca CSS, preferências e
+// 5 scripts). Até lá o navegador pintava o painel clássico — o "layout antigo" que piscava a cada atualização da página.
+// Com sessão salva, a capa "Carregando…" (#bc-dataload) fica forçada até o boot.js avisar que terminou. Ela se solta sozinha
+// sem sessão (tela de login), na troca de senha obrigatória e, por segurança, depois de 20 s.
+const GUARDA = '<style id="bc-layout-guarda">html[data-layout-pendente] #bc-dataload{display:flex!important}</style>'
+  + '<script id="bc-layout-guarda-js">(function(){var d=document.documentElement,a="data-layout-pendente",t0=Date.now();'
+  + 'function solta(){d.removeAttribute(a);}'
+  + 'try{if(!localStorage.getItem("bc_token"))return;}catch(e){return;}d.setAttribute(a,"");'
+  + 'var i=setInterval(function(){var u=null;try{u=JSON.parse(localStorage.getItem("bc_user")||"null");}catch(e){}'
+  + 'var sem=true;try{sem=!localStorage.getItem("bc_token");}catch(e){}'
+  + 'if(!d.hasAttribute(a)||sem||(u&&u.trocar)||Date.now()-t0>20000){clearInterval(i);solta();}},150);})();</script>';
+
 function main(html) {
+  html = html.replace(/<head(?:\s[^>]*)?>/i, m => m + GUARDA);
   const sheet = '<link rel="stylesheet" href="/layout/typography.css">';
   // O painel clássico já traz Inter do Google. No novo layout a origem é o próprio serviço.
   const googleInter = /<link\b[^>]*href="https:\/\/fonts\.googleapis\.com\/css2\?family=Inter:[^"]*"[^>]*>/i;
