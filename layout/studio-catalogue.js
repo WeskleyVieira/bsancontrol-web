@@ -15,6 +15,8 @@
  ['gerencial/ads','Leia mídia e afiliados com suas métricas e composições próprias.','dashboard','investimento|publicidade|receita|tacos','evolucao|campanhas|anuncios|midia'],
  ['gerencial/metas','Acompanhe o objetivo, o ritmo e a posição acumulada do mês.','dashboard','hoje|semana|posicao|objetivo','resumo dos objetivos|historico|hoje|operacoes'],
  ['gerencial/full','Antecipe reposições e confira os itens que exigem ação no Full.','dashboard','itens|unidades|reposicao|estoque','necessidade|reposicao|itens|full'],
+ ['operacao/pedidos','Pedidos em unidades.','list','',''],
+ ['operacao/full','Logística de envio ao Full.','list','',''],
  ['operacao/envios','Acompanhe volume e modalidades de envio no período.','dashboard','envios|unidades|coleta|flex','evolucao|modalidade|envios'],
  ['operacao/estoque','Confira disponibilidade, cobertura e prioridades do estoque.','dashboard','disponivel|estoque|itens|cobertura','prioridades|estoque|cobertura'],
  ['operacao/projecao','Relacione o ritmo de saída à disponibilidade e à necessidade de reposição.','dashboard','estoque|necessidade|cobertura|itens','projecao|reposicao|cobertura'],

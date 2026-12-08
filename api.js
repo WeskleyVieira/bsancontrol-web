@@ -217,7 +217,7 @@ async function rotaGET(u, user) {
   // pedidos de reaplicação dos últimos 14 dias (o painel mostra o estado na tarefa) — gestor só vê os dele
   if (u.pathname === "/api/comandos") {
     await garanteComandos();
-    const w = ["criado_em >= ?"], args = [new Date(Date.now() - 14 * 864e5).toISOString()];
+    const w = ["criado_em >= ?", "COALESCE(tipo,'')<>'estoque_ajuste'"], args = [new Date(Date.now() - 14 * 864e5).toISOString()];
     if (user && user.perfil === "gestor") { if (!user.gestor_ref) w.push("1=0"); else { w.push("gestor=?"); args.push(user.gestor_ref); } }
     return await dbx.all("SELECT id, criado_em, pedido_por, demanda_id, empresa, anuncio, estado, resultado, atualizado_em FROM comandos WHERE " + w.join(" AND ") + " ORDER BY criado_em DESC", args);
   }
@@ -433,7 +433,7 @@ async function rotaGET(u, user) {
   // ── /api/extras — datasets não-vendas (Ads/Estoque/Comissão/Produtos/…) escopados por ponto ──
   if (u.pathname === "/api/extras") {
     const t0 = Date.now();
-    const dsr = await dbx.all("SELECT nome, json, atualizado FROM datasets");
+    const dsr = await dbx.all("SELECT nome, json, atualizado FROM datasets WHERE nome <> 'estoqueEquipe'");
     const got = {};
     for (const r of dsr) { if(r.nome==='publicidadeMetas')continue; try { got[r.nome] = JSON.parse(r.json); } catch (e) {} }
     got._versions = {};
@@ -498,6 +498,7 @@ async function garanteComandos() { if (_colCmd) return;
   await dbx.exec(`CREATE TABLE IF NOT EXISTS comandos (id TEXT PRIMARY KEY, criado_em TEXT, pedido_por TEXT, perfil TEXT, gestor TEXT, tipo TEXT,
     demanda_id TEXT, empresa TEXT, anuncio TEXT, estado TEXT, resultado TEXT, atualizado_em TEXT)`);
   _colCmd = true; }
+const estoqueOp = require('./estoque-op').criar({db:dbx,cofre:olistCofre,body});
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   try {
@@ -534,6 +535,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (await gestaoHttp(req, res, u, user)) return;   // /api/gestao/*: só a Direção (checagem própria do gestao.js)
     if (u.pathname.startsWith("/api/") && user && !acessos.rota(user, req.method, u.pathname)) return J(res, { ok: false, codigo: "PERMISSAO_NEGADA", erro: "Seu perfil e suas permissões não permitem esta ação." }, 403);
+    if (u.pathname.startsWith("/api/estoque/")) return await estoqueOp(req,res,user,J,u);
     if (u.pathname === "/api/sessao" && req.method === "GET") {
       res.setHeader("Cache-Control", "no-store");
       if (!user) return J(res, { ok: false, erro: "não autenticado" }, 401);

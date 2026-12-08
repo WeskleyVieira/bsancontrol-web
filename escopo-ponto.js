@@ -41,4 +41,13 @@ function filtrarExtras(m, got, ponto) {
   if (got.linksAnuncio && typeof got.linksAnuncio === 'object') { const f = {}; for (const [k, v] of Object.entries(got.linksAnuncio)) { const [emp, mkt] = k.split('|'); if (pertence(m, emp, mkt, ponto)) f[k] = v; } got.linksAnuncio = f; }
   return got;
 }
-module.exports = { SEM_PONTO, ROTAS, mapa, limpar, ehGestor, pontos, aplicar, pertence, filtrarExtras, filtrarEnvios };
+async function filtrarCarteiraEstoque(db,user,linhas,pedido) {
+  if (!ehGestor(user)) return linhas;
+  if (!texto(user.gestor_ref)) return [];
+  const permitidos=await pontos(db,user), ponto=permitidos.includes(pedido)?pedido:permitidos[0];
+  if (!ponto) return [];
+  const ops=await db.all('SELECT empresa,marketplace FROM operacoes WHERE gestor=?',[user.gestor_ref]);
+  const pares=new Set(ops.map(o=>chave(o.empresa,o.marketplace)));
+  return linhas.filter(r=>r.ponto===ponto && pares.has(chave(r.empresa,r.canal)));
+}
+module.exports = { filtrarCarteiraEstoque, SEM_PONTO, ROTAS, mapa, limpar, ehGestor, pontos, aplicar, pertence, filtrarExtras, filtrarEnvios };

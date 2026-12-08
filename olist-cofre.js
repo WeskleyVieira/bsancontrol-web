@@ -173,7 +173,14 @@ function criarOlistCofre(db, opts = {}) {
     J(res, { ok: false, erro: 'rota não encontrada' }, 404); return true;
   }
 
-  return { rota, iniciar, tick, renovar, ligado, schema, _cifra: cifra, _decifra: decifra };
+  async function acessoLeitura(conta) {
+    if (!ligado()) throw new Error("Cofre indisponível");
+    await schema();
+    const row=await db.get("SELECT access_cif,access_expira_em,estado FROM olist_cofre WHERE conta=?", [nomeConta(conta)]);
+    if (!row || row.estado === "morto" || Number(row.access_expira_em) <= agora()+60000) throw new Error("Acesso indisponível");
+    return decifra(row.access_cif);
+  }
+  return { rota, iniciar, tick, renovar, ligado, schema, acessoLeitura, _cifra: cifra, _decifra: decifra };
 }
 
 module.exports = { criarOlistCofre, TOKEN_URL_PADRAO };

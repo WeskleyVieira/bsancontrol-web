@@ -1,0 +1,34 @@
+.estoque-fila-dialog{box-sizing:border-box;width:min(1100px,95vw);max-height:90vh;overflow:auto;color:var(--t1);background:var(--surf);border:1px solid var(--bc-border);border-radius:14px;padding:20px}
+.page.estoque-em-auditoria > :not(.estoque-auditoria-inline){display:none!important}
+.page.estoque-em-auditoria > .estoque-auditoria-inline{display:block;width:100%;max-height:none;min-width:0;grid-column:1/-1}
+.estoque-fila-dialog::backdrop{background:rgb(10 14 25 / .62)}
+.estoque-fila-dialog header,.estoque-fila-dialog .fila-filtros{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.estoque-fila-dialog header{justify-content:space-between}
+.estoque-fila-dialog [hidden]{display:none!important}
+.estoque-fila-dialog .fila-filtros{margin:12px 0;align-items:end}
+.estoque-fila-dialog .fila-tabela{overflow:auto;margin:12px 0}
+.estoque-ajustes-dialog section:has(article){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-block:16px}
+.estoque-ajustes-dialog article{min-width:0;padding:14px;border:1px solid var(--bc-border);border-radius:10px;overflow-wrap:anywhere}
+.estoque-ajustes-dialog article h3{margin-top:0}
+.estoque-ajustes-dialog article button+button{margin-inline-start:8px}
+.estoque-fila-dialog table{border-collapse:collapse;width:100%}
+.estoque-fila-dialog td,.estoque-fila-dialog th{text-align:left;padding:8px;border-bottom:1px solid var(--bc-border)}
+/* A posição tem filtros próprios por SKU e uma data de sincronização. */
+body:has(#page-equipe-estoque.on) #bc-global-context,
+body:has(#page-equipe-estoque.on) #bc-scope-note,
+body:has(#page-equipe-estoque.on) #bc-active-period-comparison {display:none!important}
+.estoque-fila-dialog .fila-escolha{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.estoque-fila-dialog .fila-escolha [aria-pressed=true]{background:var(--bc-accent);color:var(--bc-surface)}
+.estoque-fila-dialog .fila-indicador{font-weight:600}
+.estoque-fila-dialog [hidden]{display:none!important}
+#page-equipe-estoque {min-width:0}
+#page-equipe-estoque .estoque-filtros {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px;align-items:end;margin:14px 0}
+#page-equipe-estoque .estoque-filtros label {grid-column:auto;min-width:0}
+#page-equipe-estoque .estoque-filtros select,#page-equipe-estoque .estoque-filtros input:not([type=checkbox]) {width:100%;min-width:0}
+#page-equipe-estoque .estoque-detalhe:not(:empty) {border:1px solid var(--bc-border);border-radius:12px;padding:16px;margin-top:16px;overflow:auto}
+#page-equipe-estoque .estoque-detalhe h4 {margin:16px 0 8px}
+#page-equipe-estoque .estoque-detalhe button {margin:6px 8px 4px 0}
+#page-equipe-estoque table {width:100%;table-layout:auto}
+#page-equipe-estoque td button,#page-equipe-estoque td details {white-space:nowrap}
+#page-equipe-estoque summary {cursor:pointer}
+#page-equipe-estoque .estoque-paginas {display:flex;gap:12px;align-items:center;margin-top:12px}

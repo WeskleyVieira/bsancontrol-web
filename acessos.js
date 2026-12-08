@@ -5,7 +5,33 @@
  const posvenda=[...todos,'posvenda'];
  const produtos=['direcao','coordenacao','gestor','compradora','estoque'];
  const financeiro=['direcao','coordenacao','gestor','compradora'];
+ const equipeEstoque=['direcao','coordenacao','estoque'];
+ const secoesEstoque=[
+  {id:'estoque',label:'Estoque',recurso:'estoque.operar.ver'},
+  {id:'pedidos',label:'Pedidos',recurso:'estoque.operar.ver'},
+  {id:'envios',label:'Envios',recurso:'envios.ver'},
+  {id:'full',label:'Full',recurso:'full.logistica.ver'}
+ ];
+ const rotasEstoque=[
+  ...secoesEstoque.map(s=>({method:'GET',path:'/api/estoque/'+(s.id==='estoque'?'posicao':s.id),recurso:s.recurso})),
+  {method:'GET',path:'/api/estoque/lancamentos',recurso:'estoque.operar.ver'},
+  {method:'POST',path:'/api/estoque/lancamentos/contestar',recurso:'estoque.operar.tratar'},
+  {method:'GET',path:'/api/estoque/fila',recurso:'estoque.operar.ver'},
+  {method:'POST',path:'/api/estoque/fila',recurso:'estoque.operar.tratar'},
+  {method:'GET',path:'/api/estoque/saldo',recurso:'estoque.operar.ver'},
+  {method:'PUT',path:'/api/estoque/reposicao',recurso:'estoque.operar.tratar'},
+  {method:'POST',path:'/api/estoque/conferencias',recurso:'estoque.operar.tratar'},
+  {method:'GET',path:'/api/estoque/ajustes',recurso:'estoque.operar.ver'},
+  {method:'POST',path:'/api/estoque/ajustes',recurso:'estoque.ajuste.pedir'},
+  {method:'POST',path:'/api/estoque/ajustes/aprovar',recurso:'estoque.ajuste.aprovar'}
+ ];
  const catalogo=[
+  {id:'estoque.operar.ver',nome:'Estoque · operação',grupo:'Operação',perfis:equipeEstoque,descricao:'Consultar a operação em unidades.'},
+  {id:'estoque.cadastro.ver',nome:'Fila de cadastro do estoque',grupo:'Operação',perfis:['direcao','coordenacao'],requer:'estoque.operar.ver',descricao:'Consultar divergências de cadastro e balanço do Full por conta.'},
+  {id:'estoque.operar.tratar',nome:'Registrar conferências',grupo:'Operação',perfis:equipeEstoque,requer:'estoque.operar.ver',descricao:'Registrar conferências da equipe de estoque.'},
+  {id:'estoque.ajuste.pedir',nome:'Pedir ajuste na Olist',grupo:'Operação',perfis:equipeEstoque,requer:'estoque.operar.ver',descricao:'Propor um ajuste para aprovação.'},
+  {id:'estoque.ajuste.aprovar',nome:'Aprovar ajuste',grupo:'Operação',perfis:['direcao'],requer:'estoque.operar.ver',descricao:'Autorizar propostas de ajuste.'},
+  {id:'full.logistica.ver',nome:'Full · logística',grupo:'Operação',perfis:[...equipeEstoque,'gestor'],descricao:'Consultar envios em unidades. O gestor acompanha sua carteira.'},
   {id:'produtos.ver',nome:'Consultar Produtos',grupo:'Produtos',perfis:produtos,descricao:'Cadastro operacional. O acesso aos pontos é atribuído separadamente nesta administração.'},
   {id:'produtos.custos.ver',nome:'Consultar custos de Produtos',grupo:'Produtos',perfis:financeiro,requer:'produtos.ver',descricao:'Valores privados somente nos pontos autorizados. Estoque não recebe custos.'},
   {id:'produtos.custos.editar',nome:'Cadastrar custos de Produtos',grupo:'Produtos',perfis:financeiro,requer:'produtos.custos.ver',descricao:'Preparar versões e composições nos pontos autorizados.'},
@@ -31,7 +57,15 @@
  function aprovador(user){return !!user&&(user.perfil==='compradora'||user.perfil==='direcao'&&String(user.email||'').toLowerCase()==='weskley@grupobsan');}
  function efetivasUsuario(user){const out=efetivas(user.perfil,user.restricoes||{});if(!aprovador(user))out['produtos.custos.aprovar']=false;return out;}
  function pode(user,key){return !!user&&efetivasUsuario(user)[key]===true;}
- function pagina(user,page,sub){const can=k=>pode(user,k);if(page==='pos-venda')return can('posvenda.ver');if(page==='cadastro-produtos')return can('produtos.ver');if(page==='gerencial'){if(sub==='comissao')return can('comissao.ver');return can('gestao.ver')&&(sub!=='full'||can('estoque.ver'));}if(page==='dre')return can('dre.ver');if(page==='acompanhamento')return can('acompanhamento.ver');if(page==='envios')return can('envios.ver');if(page==='estoque')return can('estoque.ver');if(page==='projecao')return can('estoque.ver')&&can('vendas.ver');return can('vendas.ver');}
+ function pagina(user,page,sub){const can=k=>pode(user,k);
+  if(page==='operacao'){
+   if(!sub)return secoesEstoque.some(s=>can(s.recurso))||can('estoque.ver');
+   if(sub==='projecao')return can('estoque.ver')&&can('vendas.ver');
+   const secao=secoesEstoque.find(s=>s.id===sub);
+   return !!secao&&can(secao.recurso);
+  }
+  if(page?.startsWith('equipe-'))return user?.perfil==='estoque'&&pagina(user,'operacao',page.slice(7));
+  if(page==='pos-venda')return can('posvenda.ver');if(page==='cadastro-produtos')return can('produtos.ver');if(page==='gerencial'){if(sub==='comissao')return can('comissao.ver');return can('gestao.ver')&&(sub!=='full'||can('estoque.ver'));}if(page==='dre')return can('dre.ver');if(page==='acompanhamento')return can('acompanhamento.ver');if(page==='envios')return can('envios.ver');if(page==='estoque')return can('estoque.ver');if(page==='projecao')return can('estoque.ver')&&can('vendas.ver');return can('vendas.ver');}
  function rota(user,method,path){
   if(path==='/api/health'||path==='/api/sessao'||path==='/api/trocar-senha')return true;
   // /api/preferencias (03/12/2026): a personalização do próprio layout — todo perfil logado; token de serviço não
@@ -39,6 +73,10 @@
   if(path==='/api/produtos'||path.startsWith('/api/produtos/'))return pode(user,'produtos.ver');
   if(path==='/api/pos-venda/acessos')return user?.perfil==='direcao';
   if(path.startsWith('/api/pos-venda/'))return pode(user,method==='POST'?'posvenda.tratar':'posvenda.ver');
+  if(path.startsWith('/api/estoque/')){
+   const route=rotasEstoque.find(r=>r.method===method&&r.path===path);
+   return !!route&&pode(user,route.recurso);
+  }
   if(['estoque','compradora','posvenda'].includes(user?.perfil))return false;
   if(path.startsWith('/api/admin/'))return user?.perfil==='direcao';
   if(['/api/dataset','/api/detalhe','/api/vendas','/api/vendas-agregado'].includes(path))return pode(user,'vendas.ver');
@@ -74,5 +112,5 @@
   if(!can('comissao.lancar'))delete d._versions.comissao;
   return d;
  }
- return{catalogo,base,dependencia,efetivas,efetivasUsuario,aprovador,normalizar,pode,pagina,rota,filtrarExtras};
+ return{catalogo,secoesEstoque,rotasEstoque,base,dependencia,efetivas,efetivasUsuario,aprovador,normalizar,pode,pagina,rota,filtrarExtras};
 });
