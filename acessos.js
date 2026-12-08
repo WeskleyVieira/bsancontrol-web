@@ -64,6 +64,8 @@
    const secao=secoesEstoque.find(s=>s.id===sub);
    return !!secao&&can(secao.recurso);
   }
+  if(page==='equipe-pedidos')return can('estoque.operar.ver');
+  if(page==='equipe-full')return can('full.logistica.ver');
   if(page?.startsWith('equipe-'))return user?.perfil==='estoque'&&pagina(user,'operacao',page.slice(7));
   if(page==='pos-venda')return can('posvenda.ver');if(page==='cadastro-produtos')return can('produtos.ver');if(page==='gerencial'){if(sub==='comissao')return can('comissao.ver');return can('gestao.ver')&&(sub!=='full'||can('estoque.ver'));}if(page==='dre')return can('dre.ver');if(page==='acompanhamento')return can('acompanhamento.ver');if(page==='envios')return can('envios.ver');if(page==='estoque')return can('estoque.ver');if(page==='projecao')return can('estoque.ver')&&can('vendas.ver');return can('vendas.ver');}
  function rota(user,method,path){

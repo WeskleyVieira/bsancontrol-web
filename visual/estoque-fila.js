@@ -43,8 +43,9 @@ window.bcMontarFilaEstoque=function(host,request,podeTratar,podePedir=()=>false)
        if(ordem!==seq)return;tipos=r.tipos;cadastro.hidden=!r.permiteCadastro;
        indicador.hidden=r.vendasPendentes==null;
        indicador.textContent=r.vendasPendentes===1?'1 venda aguardando a baixa automática':format(r.vendasPendentes)+' vendas aguardando a baixa automática';
+       if(r.botSemFicha>0)corpo.append(el('p','Bot SKU · '+format(r.botSemFicha)+' ficha(s) sem SKU ou fora da Posição, omitidas da fila.'));
        if(tipo.length===1)for(const [v,t] of Object.entries(tipos))tipo.add(new Option(t,v));
-       msg.textContent=r.lote?r.quantidade+' itens · '+(fila==='fisica'?'Pedidos sem produto primeiro, depois unidades em risco':'Maior quantidade em risco primeiro')+' · Coleta de '+new Date(r.lote).toLocaleString('pt-BR'):'Aguardando a primeira coleta da fila.';
+       msg.textContent=r.lote?r.quantidade+' itens · '+(tipo.value==='saldoNaoContado'?'Prioridade de contagem e unidades vendidas em 30 dias':fila==='fisica'?'Pedidos sem produto primeiro, depois tratativas e contagens do Bot SKU':'Maior quantidade em risco primeiro')+' · Coleta de '+new Date(r.lote).toLocaleString('pt-BR'):'Aguardando a primeira coleta da fila.';
        if(fila==='cadastro'){
          const grupos=r.statusPresos||[];
          corpo.append(el('h3','Pedidos com status preso na Olist'));
@@ -61,7 +62,7 @@ window.bcMontarFilaEstoque=function(host,request,podeTratar,podePedir=()=>false)
        }
        if(!r.itens.length){corpo.append(el('p','Nenhum item para esta seleção.'));return;}
        corpo.append(tabela(['Tipo','Ponto / conta','SKU ou ficha','Unidades em risco','Estado','Responsável',''],r.itens.map(i=>[
-         tipos[i.tipo],i.ponto+' · '+i.conta,i.sku||(i.produto_id?'#'+i.produto_id:'Consolidado da conta'),format(i.unidades),i.aguardandoEnvio?.length?nomes[i.estado]+' · Aguardando confirmação de envio':nomes[i.estado],i.responsavel,button('Abrir',()=>detalhe(i.id))])));
+         i.tipo==='saldoNaoContado'?tipos[i.tipo]+' · P'+i.prioridade+' · '+format(i.vendidas30d)+' un. vendidas em 30 dias':tipos[i.tipo],i.ponto+' · '+i.conta,i.sku||(i.produto_id?'#'+i.produto_id:'Consolidado da conta'),format(i.unidades),i.aguardandoEnvio?.length?nomes[i.estado]+' · Aguardando confirmação de envio':nomes[i.estado],i.responsavel,button('Abrir',()=>detalhe(i.id))])));
        const ant=button('Anterior',()=>{inicio-=50;lista();}),prox=button('Próxima',()=>{inicio+=50;lista();});
        ant.disabled=!inicio;prox.disabled=inicio+50>=r.quantidade;corpo.append(ant,el('span',' Página '+(1+inicio/50)+' '),prox);
      }catch(e){if(ordem===seq)msg.textContent=e.message;}
@@ -74,7 +75,7 @@ window.bcMontarFilaEstoque=function(host,request,podeTratar,podePedir=()=>false)
        corpo.append(el('p','Última ocorrência na coleta de '+new Date(i.visto_em).toLocaleString('pt-BR')),el('p',i.motivo),el('p',i.sugestao),el('p',format(i.unidades)+' un. em risco · '+nomes[i.estado]+' · '+(i.responsavel||'Sem responsável')));
        if(i.aguardandoEnvio?.length)corpo.append(el('p','Aguardando confirmação de envio · '+i.aguardandoEnvio.join('; ')));
        if(i.conferirFichaPedido?.length)corpo.append(el('p','Conferir a ficha ou variação do pedido · '+i.conferirFichaPedido.join('; ')));
-       const ev=i.evidencia,labels={fisico:'Físico no Geral',total:'Disponível no ponto',reservado:'Reservado',saldoFull:'Saldo Full ML',data:'Data da evidência',lancamento:'Lançamento',nota:'Nota fiscal',antes:'Saldo anterior',depois:'Saldo após a saída',estorno:'ID do estorno'};
+       const ev=i.evidencia,labels={prioridade:'Prioridade de contagem',vendidas30d:'Unidades vendidas no ponto em 30 dias',saldoLido:'Saldo no levantamento',saldoBot:'Saldo do balanço do Bot SKU',fisico:'Físico no Geral',total:'Disponível no ponto',reservado:'Reservado',saldoFull:'Saldo Full ML',data:'Data da evidência',lancamento:'Lançamento',nota:'Nota fiscal',antes:'Saldo anterior',depois:'Saldo após a saída',estorno:'ID do estorno'};
        for(const [k,t] of Object.entries(labels))if(ev[k]!=null)corpo.append(el('p',t+' · '+ev[k]));
        corpo.append(button(i.sku?'Linha do tempo do SKU':'Lançamentos dos robôs',()=>auditoria({sku:i.sku})));
        if(ev.ultimaSaidaNegativa){

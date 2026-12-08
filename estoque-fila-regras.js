@@ -4,6 +4,7 @@ const {n}=require('./operacao-dados');
 const u=v=>String(v??'').trim().toUpperCase();
 const tipos={
  lancamentoSuspeito:['Lançamento suspeito','Conferir o lançamento na trilha dos robôs.'],
+ saldoNaoContado:['Saldo nunca contado (Bot SKU)','Contar a prateleira e registrar a contagem; o saldo veio de um balanço automático de out/nov.'],
  negativo:['Negativo','Conferir o saldo do Geral e as últimas movimentações.'],
  entrada:['Entrada suspeita','Conferir a origem do lançamento e contar as peças recebidas.'],
  devolucao:['Devolução a triar','Localizar a devolução e conferir o depósito e a condição física da peça.'],
@@ -27,7 +28,7 @@ function agrupar(itens,fn){
  return grupos;
 }
 const filas={
- fisica:['lancamentoSuspeito','semSaldo','negativo','entrada','devolucao','ruptura','reserva','satelite48'],
+ fisica:['lancamentoSuspeito','semSaldo','negativo','entrada','devolucao','ruptura','reserva','satelite48','saldoNaoContado'],
  cadastro:['cadastroContagem','sateliteSemDePara','repetida','semSku','excluida','vinculo','cor','full']
 };
 function organizar(itens,corte){
@@ -59,7 +60,10 @@ function organizar(itens,corte){
    if(grupo.tipo==='full')grupo.evidencia.saldoFull=-grupo.unidades;
    saida.push(grupo);
  }
- saida.sort((a,b)=>Number(b.tipo==='semSaldo')-Number(a.tipo==='semSaldo')||b.unidades-a.unidades||a.id.localeCompare(b.id));
+ const grupo=i=>i.tipo==='semSaldo'?0:i.tipo==='saldoNaoContado'?2:1;
+ saida.sort((a,b)=>grupo(a)-grupo(b) || (a.tipo==='saldoNaoContado'
+   ? a.evidencia.prioridade-b.evidencia.prioridade || b.evidencia.vendidas30d-a.evidencia.vendidas30d || b.unidades-a.unidades || a.sku.localeCompare(b.sku)
+   : b.unidades-a.unidades) || a.id.localeCompare(b.id));
  return {itens:saida,vendasPendentes:pendentes.size};
 }
 function gerar(d,corte=new Date().toISOString()){
@@ -91,6 +95,20 @@ function gerar(d,corte=new Date().toISOString()){
    if(rows.length>1)incluir('repetida',{...rows[0],id:''},rows[0].sku,Math.max(...rows.map(r=>Math.abs(r.fisico||0))),'Mais de uma ficha ativa com o mesmo SKU na conta.',{fichas:rows.map(r=>r.id).sort()});
  }
  const vendas=agrupar(d.vendas,r=>chave(r.ponto,r.sku));
+ const fichasBot=new Map((d.posicaoBot||[]).filter(f=>f.conta==='Bsan' && f.ponto==='Bsan').map(f=>[String(f.id),f]));
+ const vistosBot=new Set();
+ let botSemFicha=0;
+ for(const r of d.levantamentoBot||[]){
+   const id=String(r.produtoId??'');
+   if(r.conta!=='Bsan'||vistosBot.has(id))continue;
+   vistosBot.add(id);
+   const ficha=fichasBot.get(id);
+   if(!u(r.sku)||!ficha?.sku){botSemFicha++;continue;}
+   if(![1,2,3].includes(r.prioridade)||!Number.isFinite(r.saldoLido)||!Number.isFinite(r.saldoBot))throw Error('Prioridade ou saldo inválido no levantamento do Bot SKU.');
+   const sku=u(ficha.sku),vendidas30d=(vendas.get(chave('Bsan',sku))||[]).reduce((s,v)=>s+v.unidades,0);
+   incluir('saldoNaoContado',{...ficha,id,sku},id,r.saldoLido,'Saldo transferido da Jowcase por balanço do Bot SKU, sem contagem física identificada.',
+     {prioridade:r.prioridade,vendidas30d,saldoLido:r.saldoLido,saldoBot:r.saldoBot,data:/^\d{2}\/\d{2}\/\d{4}$/.test(r.botEm)?r.botEm:null});
+ }
  for(const [k,rows] of porPonto){
    const r=rows[0],base={...r,id:'',conta:r.ponto};
    const dona=rows.find(f=>f.conta===r.ponto);
@@ -120,7 +138,7 @@ function gerar(d,corte=new Date().toISOString()){
  }
  for(const nota of d.notas){
    const f=porId.get(chave(nota.conta,nota.id));
-   if(f)incluir('devolucao',f,[nota.numero,f.id],nota.unidades,'NF de entrada de devolução nas últimas 48 horas. Confirmar entrada no Geral e retorno físico.',{nota:nota.numero,data:nota.data});
+   if(f)incluir('devolucao',f,[nota.numero,f.id],nota.unidades,'NF de entrada de devolução nas últimas 48 horas. Confirmar entrada no Geral e retorno físico.',{nota:nota.numero,data:nota.data,...(nota.dataNota?{dataNota:nota.dataNota}:{}),...(nota.canal?{canal:nota.canal}:{}),...(nota.pedido?{pedido:nota.pedido}:{})});
  }
  // Duas pistas independentes: descrição normalizada + cor, ou família do SKU + cor
  // corroboradas pelas descrições. Conflitos de medida/tamanho não são duplicatas.
@@ -150,7 +168,7 @@ function gerar(d,corte=new Date().toISOString()){
      candidatos.get(k).push({f,dimensoes,palavras});
    }
  }
- return organizar(itens.values(),corte);
+ return {...organizar(itens.values(),corte),botSemFicha,botDesde:d.botDesde??null};
 }
 function detectar(d,corte){return gerar(d,corte).itens;}
 module.exports={detectar,gerar,organizar,filas,tipos,u,chave};

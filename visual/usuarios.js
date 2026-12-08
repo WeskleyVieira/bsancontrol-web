@@ -123,7 +123,7 @@
  }
  function montarEquipe(user){
   for(const item of secoesEquipe(user)){
-   if($('page-'+item.page))continue;
+   if(user.perfil!=='estoque' && !['pedidos','full'].includes(item.id) || $('page-'+item.page))continue;
    const control=el('button','ntab',item.label);
    control.type='button';control.id='nav-'+item.page;control.hidden=true;
    $('main-nav').append(control);
@@ -132,6 +132,8 @@
      window.bcMontarPosicao(section,request,()=>can('estoque.operar.tratar'),()=>can('estoque.ajuste.pedir'));
      window.bcMontarFilaEstoque(section,request,()=>can('estoque.operar.tratar'),()=>can('estoque.ajuste.pedir'));
    }
+   else if(item.id==='pedidos')window.bcMontarPedidos(section,request);
+   else if(item.id==='full')window.bcMontarFullLogistica(section,request);
    else section.append(el('p','op-note',item.label+' em construção.'));
    document.querySelector('.page').parentElement.append(section);
   }
@@ -139,7 +141,7 @@
  function applyVisibility(){if(typeof bcGroupedCatalogue!=='function')return;const groups=bcGroupedCatalogue();if(!groups.some(g=>g.items.some(i=>!i.disabled&&i.page===activePage&&(!i.sub||i.sub===GER_SUB)))){const first=groups.flatMap(g=>g.items.map(i=>({g,i}))).find(x=>!x.i.disabled);if(first)bcGroupedOpen(first.g.id,first.i.id);else{for(const p of document.querySelectorAll('.page.on'))p.classList.remove('on');const heading=$('bc-page-title');if(heading)heading.textContent='Seu acesso';const n=$('bc-scope-note');if(n)n.textContent='Nenhuma área está disponível para esta conta. Solicite a revisão do acesso à Direção.';}}
   const readOnly=!can('acompanhamento.tratar');if(document.body.classList.contains('bc-access-no-tratativas')!==readOnly)document.body.classList.toggle('bc-access-no-tratativas',readOnly);
   if(typeof bcEnvRefresh==='function')bcEnvRefresh();if(typeof bcGestRefresh==='function')bcGestRefresh();if(typeof bcGroupedRefresh==='function')bcGroupedRefresh();}
- async function sync(){if(S.sync)return S.sync;S.sync=(async()=>{if(!BCAUTH.token){S.session=null;return null;}const before=S.session,d=await request('/api/sessao');S.session=d.usuario;if(d.usuario.perfil==='estoque')montarEquipe(d.usuario);else if(BCAcessos.pode(d.usuario,'estoque.operar.ver') && $('page-estoque'))window.bcMontarFilaEstoque($('page-estoque'),request,()=>can('estoque.operar.tratar'),()=>can('estoque.ajuste.pedir'));BCAUTH._set(BCAUTH.token,{...BCAUTH.user,...d.usuario});if(before&&JSON.stringify([before.perfil,before.gestor_ref,before.restricoes,before.ativo])!==JSON.stringify([d.usuario.perfil,d.usuario.gestor_ref,d.usuario.restricoes,d.usuario.ativo])){location.reload();return null;}if(d.usuario.trocar){bcTrocarSenha(true);return null;}applyVisibility();window.dispatchEvent(new Event('bc-sessao-validada'));return d.usuario;})().finally(()=>{S.sync=null;});return S.sync;}
+ async function sync(){if(S.sync)return S.sync;S.sync=(async()=>{if(!BCAUTH.token){S.session=null;return null;}const before=S.session,d=await request('/api/sessao');S.session=d.usuario;montarEquipe(d.usuario);if(d.usuario.perfil!=='estoque' && BCAcessos.pode(d.usuario,'estoque.operar.ver') && $('page-estoque'))window.bcMontarFilaEstoque($('page-estoque'),request,()=>can('estoque.operar.tratar'),()=>can('estoque.ajuste.pedir'));BCAUTH._set(BCAUTH.token,{...BCAUTH.user,...d.usuario});if(before&&JSON.stringify([before.perfil,before.gestor_ref,before.restricoes,before.ativo])!==JSON.stringify([d.usuario.perfil,d.usuario.gestor_ref,d.usuario.restricoes,d.usuario.ativo])){location.reload();return null;}if(d.usuario.trocar){bcTrocarSenha(true);return null;}applyVisibility();window.dispatchEvent(new Event('bc-sessao-validada'));return d.usuario;})().finally(()=>{S.sync=null;});return S.sync;}
  function start(){window.bcPodeRecurso=can;window.bcSyncAcesso=sync;window.bcAdminAbrir=open;window.bcAdminFechar=closePage;window.bcAdminEditar=edit;const logout=bcLogout;bcLogout=function(){logout.apply(this,arguments);location.reload();};
   const fetchOriginal=authFetch;authFetch=async function(){try{const r=await fetchOriginal.apply(this,arguments);if(r.status===403){const d=await r.clone().json().catch(()=>({}));if(d.codigo==='PERMISSAO_NEGADA')sync().catch(()=>{});}return r;}catch(e){if(!BCAUTH.token){for(const d of document.querySelectorAll('#bc-users-page,#bc-user-drawer,#bc-user-secret,#bc-users-confirm'))if(d.open)d.close();S.session=null;S.data=null;location.reload();}throw e;}};
   if(typeof Lancamento==='object'){const allowed=Lancamento.podeLancar;Lancamento.podeLancar=function(perfil,tipo){return allowed(perfil,tipo)&&(!S.session||can(({envios:'envios',custos:'dre',comissao:'comissao'}[tipo]||tipo)+'.lancar'));};}
@@ -152,7 +154,14 @@
      const produtos=can('produtos.ver')?old().filter(g=>g.id==='cadastro-produtos'):[];
      return [operacao,...produtos].filter(g=>g.items.some(i=>!i.disabled));
     }
-    return old().map(g=>{const items=g.items.filter(i=>i.disabled||BCAcessos.pagina(current(),i.page,i.sub));return{...g,items,label:g.id==='financeiro'&&items.length===1?items[0].label:g.label};}).filter(g=>g.items.some(i=>!i.disabled));};}
+    const grupos=old();
+    const equipe=secoesEquipe(current()).filter(s=>s.id==='pedidos'||s.id==='full');
+    if(equipe.length){
+     let operacao=grupos.find(g=>g.id==='operacao');
+     if(!operacao){operacao={id:'operacao',label:'Operação',items:[]};grupos.push(operacao);}
+     operacao.items=[...operacao.items,...equipe];
+    }
+    return grupos.map(g=>{const items=g.items.filter(i=>i.disabled||BCAcessos.pagina(current(),i.page,i.sub));return{...g,items,label:g.id==='financeiro'&&items.length===1?items[0].label:g.label};}).filter(g=>g.items.some(i=>!i.disabled));};}
   if(typeof goPage==='function'){const old=goPage;goPage=function(id,b){if(S.session&&!BCAcessos.pagina(current(),id,id==='gerencial'?GER_SUB:null))return;return old.apply(this,arguments);};}
   const after=window.bcAposLogin;if(after)window.bcAposLogin=async function(){try{const u=await sync();if(!u)return;if(can('vendas.ver'))return after.apply(this,arguments);const cover=$('bc-dataload');if(cover)cover.style.display='none';if(!['compradora','estoque','posvenda'].includes(u.perfil))await window.bcCarregaExtras?.();applyVisibility();}catch(e){const cover=$('bc-dataload');if(cover)cover.style.display='none';}};
   if(typeof bcChromeRefresh==='function')bcChromeRefresh();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&BCAUTH.token)sync().catch(()=>{});});setInterval(()=>{if(!document.hidden&&BCAUTH.token)sync().catch(()=>{});},60000);

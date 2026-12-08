@@ -433,7 +433,7 @@ async function rotaGET(u, user) {
   // ── /api/extras — datasets não-vendas (Ads/Estoque/Comissão/Produtos/…) escopados por ponto ──
   if (u.pathname === "/api/extras") {
     const t0 = Date.now();
-    const dsr = await dbx.all("SELECT nome, json, atualizado FROM datasets WHERE nome <> 'estoqueEquipe'");
+    const dsr = await dbx.all("SELECT nome, json, atualizado FROM datasets WHERE nome NOT IN ('estoqueEquipe','fullEnvios','fullSugestoes','pedidosOperacao')");
     const got = {};
     for (const r of dsr) { if(r.nome==='publicidadeMetas')continue; try { got[r.nome] = JSON.parse(r.json); } catch (e) {} }
     got._versions = {};

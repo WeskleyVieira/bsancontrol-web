@@ -36,7 +36,7 @@ function presentation(html){
  return html;
 }
 function users(html){
- const userCss=['usuarios.css','estoque-posicao.css'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8').replace(/\r\n/g,'\n')).join('\n'),policy=fs.readFileSync(path.join(__dirname,'../acessos.js'),'utf8').replace(/\r\n/g,'\n'),ui=['estoque-posicao.js','estoque-ajustes.js','estoque-lancamentos.js','estoque-fila.js','usuarios.js'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8').replace(/\r\n/g,'\n')).join('\n');new vm.Script(policy);new vm.Script(ui);
+ const userCss=['usuarios.css','estoque-posicao.css'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8').replace(/\r\n/g,'\n')).join('\n'),policy=fs.readFileSync(path.join(__dirname,'../acessos.js'),'utf8').replace(/\r\n/g,'\n'),ui=['estoque-posicao.js','estoque-ajustes.js','estoque-lancamentos.js','estoque-fila.js','full-logistica.js','estoque-pedidos.js','usuarios.js'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8').replace(/\r\n/g,'\n')).join('\n');new vm.Script(policy);new vm.Script(ui);
  const style='<style id="bc-users-visual">'+userCss+'</style>';html=html.includes('id="bc-users-visual"')?html.replace(/<style id="bc-users-visual">[\s\S]*?<\/style>/,()=>style):html.replace('</head>',style+'</head>');
  html=html.replace(/<script id="bc-users-(?:policy|module)">[\s\S]*?<\/script>\n?/g,'');
  return html.replace(/\s*<\/body>/,'\n<script id="bc-users-policy">'+policy+'</script>\n<script id="bc-users-module">'+ui+'</script>\n</body>');

@@ -54,12 +54,11 @@ function criar({db,cofre,body,fetchFn=fetch,agora=Date.now}) {
     if(!user)return json(res,{erro:'Entre para acessar a operação.'},401);
     const q=Object.fromEntries(url.searchParams);
     try {
-      if(escopo.ehGestor(user)) {
-        if(url.pathname!=='/api/estoque/full')throw consultas.falha(403,'Acesso restrito.');
-        // Full ainda está em construção. A futura lista de contas passa obrigatoriamente por este filtro.
-        const itens=await escopo.filtrarCarteiraEstoque(db,user,[],q.ponto);
-        return json(res,{itens});
-      }
+      if(url.pathname==='/api/estoque/full' && req.method==='GET')
+        return json(res,await require('./full-logistica').ler(db,user,q.ponto));
+      if(escopo.ehGestor(user))throw consultas.falha(403,'Acesso restrito.');
+      if(url.pathname==='/api/estoque/pedidos' && req.method==='GET')
+        return json(res,await require('./estoque-pedidos').ler(db));
       if(['/api/estoque/ajustes','/api/estoque/conferencias','/api/estoque/ajustes/aprovar'].includes(url.pathname)){
         const ajustes=require('./estoque-ajustes');
         if(req.method==='GET')return json(res,await ajustes.listar(db,user,q));
