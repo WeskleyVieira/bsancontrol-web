@@ -19,6 +19,32 @@ const ESCRITA_DIAS_MAX = 30;                            // token de escrita vive
 const BLOQUEADAS = [/^\/api\/admin\//, /^\/api\/gestao\//, /^\/api\/pos-venda(\/|$)/, /^\/api\/produtos(\/|$)/, /^\/api\/trocar-senha$/, /^\/api\/login$/, /^\/api\/cache\//];
 
 const hash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+// ESCOPO de escrita (02/12, ampliado 16/12/2026 p/ o Otto preencher as tarefas do TikTok):
+//   antigo  {"acao":"registrar","empresa":"Bsan Home"}                                  → todas as demandas da Bsan Home
+//   novo    {"acao":"registrar","empresas":["Bsan Shop","Powerfull Imports"],"canal":"TikTok Shop"}
+//           → só demandas cuja empresa está na lista E cujo canal é exatamente o informado (o canal é opcional).
+// Devolve o escopo normalizado { acao, empresas:[…], canal|null, empresa:"texto p/ mensagem" } ou null se for ilegível
+// (quem chama trata null como token RECUSADO — falha fechada, nunca vira token de leitura).
+function normEscopo(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e) || e.acao !== 'registrar') return null;
+  let empresas;
+  if (e.empresas !== undefined) {
+    if (!Array.isArray(e.empresas) || !e.empresas.length || e.empresas.length > 20) return null;
+    if (e.empresas.some(x => typeof x !== 'string' || !x.trim() || x !== x.trim())) return null;
+    if (e.empresa !== undefined) return null;   // os dois juntos = ambíguo → recusa
+    empresas = [...new Set(e.empresas)];
+  } else {
+    if (typeof e.empresa !== 'string' || !e.empresa || e.empresa !== e.empresa.trim()) return null;
+    empresas = [e.empresa];
+  }
+  let canal = null;
+  if (e.canal !== undefined && e.canal !== null) {
+    if (typeof e.canal !== 'string' || !e.canal.trim() || e.canal !== e.canal.trim()) return null;
+    canal = e.canal;
+  }
+  return { acao: 'registrar', empresas, canal, empresa: empresas.join(' / ') + (canal ? ' · só ' + canal : '') };
+}
 const ehTokenServico = t => typeof t === 'string' && t.startsWith(PREFIXO);
 
 function criarServicoTokens(db) {
@@ -46,17 +72,27 @@ function criarServicoTokens(db) {
 
   // cria um token p/ o usuário (pelo e-mail/login). Devolve o texto do token UMA vez.
   // registrar = nome EXATO da empresa (ex.: "Bsan Home") → token de ESCRITA só da rota de registro, nas demandas dela.
-  async function criar({ email, nome, dias = 90, criadoPor = 'linha de comando', registrar = null }) {
+  // registrar pode ser "Bsan Shop,Powerfull Imports" (várias, separadas por vírgula); canal = nome EXATO do marketplace
+  // (ex.: "TikTok Shop") e só vale com registrar. Cada par empresa×canal precisa existir em Operações.
+  async function criar({ email, nome, dias = 90, criadoPor = 'linha de comando', registrar = null, canal = null }) {
     await schema();
     const u = await db.get('SELECT id, nome, perfil, ativo FROM usuarios WHERE LOWER(email)=?', [String(email || '').trim().toLowerCase()]);
     if (!u) throw new Error('usuário não encontrado: ' + email);
     if (!+u.ativo) throw new Error('usuário inativo: ' + email);
     let escopo = null;
+    if (canal != null && registrar == null) throw new Error('canal só vale junto com --registrar');
     if (registrar != null) {
-      const empresa = String(registrar).trim();
-      if (!empresa || !(await db.get('SELECT 1 AS ok FROM operacoes WHERE empresa=? LIMIT 1', [empresa]))) throw new Error('empresa não cadastrada em Operações (nome exato): ' + registrar);
+      const empresas = [...new Set(String(registrar).split(',').map(s => s.trim()).filter(Boolean))];
+      if (!empresas.length) throw new Error('empresa não cadastrada em Operações (nome exato): ' + registrar);
+      const cn = canal != null ? String(canal).trim() : null;
+      if (canal != null && !cn) throw new Error('canal vazio');
+      for (const empresa of empresas) {
+        if (!(await db.get('SELECT 1 AS ok FROM operacoes WHERE empresa=? LIMIT 1', [empresa]))) throw new Error('empresa não cadastrada em Operações (nome exato): ' + empresa);
+        if (cn && !(await db.get('SELECT 1 AS ok FROM operacoes WHERE empresa=? AND marketplace=? LIMIT 1', [empresa, cn]))) throw new Error('a ' + empresa + ' não tem a operação ' + cn + ' em Operações (nome exato)');
+      }
       if (!(dias > 0 && dias <= ESCRITA_DIAS_MAX)) throw new Error('token de escrita precisa de validade entre 1 e ' + ESCRITA_DIAS_MAX + ' dias');
-      escopo = JSON.stringify({ acao: 'registrar', empresa });
+      // formato antigo quando é 1 empresa sem canal (igual ao da Michele); senão o formato novo
+      escopo = JSON.stringify(empresas.length === 1 && !cn ? { acao: 'registrar', empresa: empresas[0] } : { acao: 'registrar', empresas, ...(cn ? { canal: cn } : {}) });
     }
     // revogação vigente do usuário: o token morre se ela mudar (desativação/troca de perfil). Base nova ainda sem a tabela → 0.
     const m = await db.get('SELECT revogacao FROM usuario_acesso WHERE usuario_id=?', [u.id]).catch(() => null);
@@ -65,7 +101,7 @@ function criarServicoTokens(db) {
     const expira = dias > 0 ? new Date(agora.getTime() + dias * 864e5).toISOString() : null;
     await db.run('INSERT INTO tokens_servico(id,usuario_id,nome,hash,final,revogacao,criado_em,criado_por,expira_em,escopo) VALUES(?,?,?,?,?,?,?,?,?,?)',
       [id, u.id, String(nome || u.nome).slice(0, 80), hash(token), token.slice(-4), m ? +m.revogacao : 0, agora.toISOString(), criadoPor, expira, escopo]);
-    return { id, token, usuario: u.nome, perfil: u.perfil, expira_em: expira, escopo: escopo ? JSON.parse(escopo) : null };
+    return { id, token, usuario: u.nome, perfil: u.perfil, expira_em: expira, escopo: escopo ? normEscopo(JSON.parse(escopo)) : null };
   }
 
   async function listar() {
@@ -98,8 +134,8 @@ function criarServicoTokens(db) {
     // escopo ilegível NÃO vira token de leitura: o token é recusado inteiro (falha fechada)
     let escopo = null;
     if (r.escopo != null && r.escopo !== '') {
-      try { escopo = JSON.parse(r.escopo); } catch (e) { return null; }
-      if (!escopo || escopo.acao !== 'registrar' || typeof escopo.empresa !== 'string' || !escopo.empresa) return null;
+      try { escopo = normEscopo(JSON.parse(r.escopo)); } catch (e) { return null; }
+      if (!escopo) return null;
     }
     return { tokenId: r.id, usuarioId: +r.usuario_id, revogacao: +r.revogacao, escopo };
   }
@@ -132,4 +168,4 @@ function criarServicoTokens(db) {
   return { schema, criar, listar, revogar, usos, resolver, permitido, registrar };
 }
 
-module.exports = { criarServicoTokens, ehTokenServico, PREFIXO, BLOQUEADAS, ROTA_REGISTRO, ESCRITA_DIAS_MAX };
+module.exports = { criarServicoTokens, ehTokenServico, normEscopo, PREFIXO, BLOQUEADAS, ROTA_REGISTRO, ESCRITA_DIAS_MAX };

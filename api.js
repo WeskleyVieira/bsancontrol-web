@@ -119,7 +119,7 @@ async function sessaoDe(req) {
     const ok = tokensServico.permitido(req.method, pu.pathname, ts.escopo);
     tokensServico.registrar(ts.tokenId, req.method, pu.pathname, pu.search, ok);
     if (!ok) return { recusado: 403, erro: ts.escopo
-      ? "este token só registra ação (POST /api/servico/registrar-acao) nas demandas da " + ts.escopo.empresa
+      ? "este token só registra ação (POST /api/servico/registrar-acao) nas demandas de " + ts.escopo.empresa
       : "token de serviço é só de leitura (GET) e não alcança administração, financeiro da direção, pós-venda nem produtos" };
     const us = await usuarios.sessao(ts.usuarioId, ts.revogacao, false);
     if (!us) return { recusado: 401, erro: "o usuário deste token foi desativado ou teve o acesso revogado" };

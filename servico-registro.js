@@ -15,6 +15,9 @@
 //     'planilha' sobrevivem — db-sync.js, regra de 06/10). Quem veio pelo token se sabe pela coluna via_token.
 // Travas: texto de 15 a 4000 caracteres · data no formato AAAA-MM-DD, não no futuro (dia de Brasília) e não antes do dia em
 // que a demanda nasceu · no máximo LIMITE_DIA registros por token por dia (um token vazado não inunda o banco).
+// formato NORMALIZADO (servico-tokens.normEscopo): { acao:'registrar', empresas:[…≥1 texto], canal: texto|null }
+const escopoOk = e => !!e && e.acao === 'registrar' && Array.isArray(e.empresas) && e.empresas.length > 0 &&
+  e.empresas.every(x => typeof x === 'string' && x.length > 0) && (e.canal === null || (typeof e.canal === 'string' && e.canal.length > 0));
 const ROTA = '/api/servico/registrar-acao';
 const ACAO = 'Ação registrada';
 const LIMITE_DIA = 100;
@@ -50,17 +53,19 @@ async function garanteColunas(db) {
 
 const filas = new WeakMap();
 async function registrar(db, user, input, clock = () => new Date().toISOString()) {
+  // escopo já normalizado por servico-tokens.normEscopo (empresas[] + canal opcional); confere o formato de novo — falha fechada
   const esc = user && user.escopoServico;
-  if (!esc || esc.acao !== 'registrar' || typeof esc.empresa !== 'string' || !esc.empresa || !user.servico)
-    throw fail(403, 'Esta rota é só para o token de registro com escopo.');
+  if (!escopoOk(esc) || !user.servico) throw fail(403, 'Esta rota é só para o token de registro com escopo.');
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail(400, 'Corpo inválido.');
   const id = typeof input.demanda_id === 'string' ? input.demanda_id : '';
   if (!id || id.length > 1000) throw fail(400, 'Informe "demanda_id".');
   await garanteColunas(db);
   const work = () => db.withTransaction(async tx => {
-    const d = await tx.get('SELECT id, criado_em, gestor, empresa FROM demandas WHERE id=?', [id]);
+    const d = await tx.get('SELECT id, criado_em, gestor, empresa, canal FROM demandas WHERE id=?', [id]);
     if (!d) throw fail(404, 'Demanda não encontrada.');
-    if (d.empresa !== esc.empresa) throw fail(403, 'Fora do escopo deste token: ele só registra nas demandas da ' + esc.empresa + '.');
+    // comparação EXATA (nunca /bsan/ solto): empresa na lista do escopo e, se o escopo tem canal, o canal da demanda igual
+    if (!esc.empresas.includes(d.empresa) || (esc.canal && d.canal !== esc.canal))
+      throw fail(403, 'Fora do escopo deste token: ele só registra nas demandas de ' + esc.empresa + '.');
     const agora = clock(), v = validar(input, d.criado_em, hojeBR(Date.parse(agora)));
     const desde = hojeBR(Date.parse(agora)) + 'T03:00:00.000Z';   // 00:00 de Brasília
     const q = await tx.get('SELECT COUNT(*) AS n FROM tratativas WHERE via_token=? AND registrado_em>=?', [user.servico, desde]);
@@ -69,7 +74,7 @@ async function registrar(db, user, input, clock = () => new Date().toISOString()
     await tx.run('INSERT INTO tratativas(demanda_id,gestor,acao,causa,obs,estado,registrado_em,reacao_h,feito_em,via_token) VALUES(?,?,?,?,?,?,?,?,?,?)',
       [d.id, d.gestor || '', ACAO, '', 'Feita em ' + br(v.data) + '. ' + v.texto, 'trat', agora, reacaoH, v.data, user.servico]);
     await tx.run('UPDATE demandas SET estado=? WHERE id=?', ['trat', d.id]);
-    return { ok: true, demanda_id: d.id, empresa: d.empresa, feito_em: v.data, registrado_em: agora, reacaoH };
+    return { ok: true, demanda_id: d.id, empresa: d.empresa, canal: d.canal, feito_em: v.data, registrado_em: agora, reacaoH };
   });
   const job = (filas.get(db) || Promise.resolve()).then(work);
   filas.set(db, job.catch(() => {}));
